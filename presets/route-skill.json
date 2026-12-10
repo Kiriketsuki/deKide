@@ -1,0 +1,37 @@
+{
+  "description": "Route a developer prompt to an agent role or workflow category with a companion scope check.",
+  "questions": {
+    "needs_specialist": {
+      "type": "noul",
+      "instructions": "Does this request clearly match one of the listed engineering task categories rather than being casual chat or ambiguous?",
+      "criteria": {
+        "true_description": "The prompt asks for concrete code exploration, planning, debugging, implementation, review, writing, or ops work.",
+        "false_description": "The prompt is casual conversation, too vague to route, or outside engineering workflows."
+      }
+    },
+    "route": {
+      "type": "choice",
+      "instructions": "Which specialist role should handle this request first?",
+      "criteria": {
+        "explore": "Read-only codebase search, symbol lookup, or repository exploration.",
+        "plan": "Architecture design, feature specification, or trade-off analysis before coding.",
+        "diagnose": "Read-only bug investigation, log triage, or root-cause analysis.",
+        "implement": "Writing or editing application code, scripts, or tests.",
+        "review": "Code review, PR critique, security audit, or verification against a spec.",
+        "writing": "Prose rewriting, documentation editing, or visual explanation pages.",
+        "ops": "Git hooks, CI workflows, sandboxes, deployment tooling, or thread hygiene.",
+        "other": "Does not fit any listed engineering role."
+      }
+    },
+    "complexity": {
+      "type": "score",
+      "instructions": "How complex is this request for an autonomous coding agent?",
+      "criteria": [
+        "Trivial one-file lookup or mechanical edit.",
+        "Standard single-component task with clear scope.",
+        "Multi-file change requiring design decisions or cross-module coordination.",
+        "High-risk architectural change or ambiguous cross-system investigation."
+      ]
+    }
+  }
+}

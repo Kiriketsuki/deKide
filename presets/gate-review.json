@@ -1,0 +1,32 @@
+{
+  "description": "Pre-screen a PR summary or diff excerpt before spawning an expensive multi-agent review council.",
+  "questions": {
+    "needs_deep_review": {
+      "type": "noul",
+      "instructions": "Does this change carry architectural, security, concurrency, or data-integrity risk that justifies a multi-agent review?"
+    },
+    "has_scope_creep": {
+      "type": "noul",
+      "instructions": "Does the diff include unrelated refactors, formatting churn, or changes outside the stated goal?"
+    },
+    "risk_level": {
+      "type": "score",
+      "instructions": "How risky is this change if merged with a subtle bug?",
+      "criteria": [
+        "Docs, comments, or isolated cosmetic change.",
+        "Low-risk localized code change with clear tests.",
+        "Moderate behavioral change affecting shared utilities or APIs.",
+        "High-risk change touching auth, persistence, billing, CI security, or core orchestration."
+      ]
+    },
+    "review_tier": {
+      "type": "choice",
+      "instructions": "Which review path matches this change?",
+      "criteria": {
+        "fast_check": "Automated CI and one lightweight review pass are sufficient.",
+        "standard_review": "One thorough code reviewer pass.",
+        "full_council": "Adversarial multi-agent council review before merge."
+      }
+    }
+  }
+}

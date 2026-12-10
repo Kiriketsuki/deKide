@@ -1,0 +1,43 @@
+{
+  "description": "Triage an autonomous agent thread tail in one pass: done state, human blocker, loop risk, bucket, and urgency.",
+  "questions": {
+    "is_done": {
+      "type": "noul",
+      "instructions": "Does the thread state show that the requested work is finished with no pending follow-up?",
+      "criteria": {
+        "true_description": "The final deliverable or merge is complete and nothing remains open.",
+        "false_description": "Work is still running, waiting on CI or a reviewer, blocked, or incomplete."
+      }
+    },
+    "needs_human": {
+      "type": "noul",
+      "instructions": "Does the thread explicitly wait on a human decision, credential, approval, or manual step?"
+    },
+    "is_looping": {
+      "type": "noul",
+      "instructions": "Does the thread show repeated failed attempts, recurring review findings, or stalled progress?"
+    },
+    "bucket": {
+      "type": "choice",
+      "instructions": "Which lifecycle bucket fits this thread right now?",
+      "criteria": {
+        "active": "Actively making progress with no blocker.",
+        "waiting": "Paused on CI, a child task, or an external check.",
+        "needs_user": "Blocked on a human decision, secret, or sign-off.",
+        "looping": "Stuck repeating fixes or failing the same check.",
+        "done": "Finished and ready to settle or archive.",
+        "stale": "Inactive with no clear forward step."
+      }
+    },
+    "urgency": {
+      "type": "score",
+      "instructions": "How urgently does a coordinator need to inspect this thread?",
+      "criteria": [
+        "No attention needed right now.",
+        "Routine check during normal sweep.",
+        "Needs steering soon to avoid wasted compute or drift.",
+        "Immediate intervention needed due to loop, broken state, or blocking question."
+      ]
+    }
+  }
+}

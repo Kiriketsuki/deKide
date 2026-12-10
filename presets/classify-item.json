@@ -1,0 +1,30 @@
+{
+  "description": "Generic closed-set classification template: actionability, category, and priority score.",
+  "questions": {
+    "is_actionable": {
+      "type": "noul",
+      "instructions": "Does this item require a concrete follow-up action?"
+    },
+    "category": {
+      "type": "choice",
+      "instructions": "Which category fits this item?",
+      "criteria": {
+        "bug": "Defect, crash, or broken behavior.",
+        "feature": "New capability or enhancement request.",
+        "question": "Information request or clarification.",
+        "maintenance": "Dependency update, cleanup, or internal chore.",
+        "other": "Outside the categories above."
+      }
+    },
+    "priority": {
+      "type": "score",
+      "instructions": "What priority does this item warrant?",
+      "criteria": [
+        "Low: nice to have, no deadline pressure.",
+        "Normal: schedule in regular backlog.",
+        "High: blocks active work or degrades core behavior.",
+        "Critical: outage, data loss, or security exposure."
+      ]
+    }
+  }
+}
