@@ -1,0 +1,8 @@
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,3 @@
+ 1. Clone the repository.
+-2. Run the verfication command.
++2. Run the verification command.
+ 3. Read the summary.

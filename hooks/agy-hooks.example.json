@@ -1,0 +1,16 @@
+{
+  "dekide": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "dekide hook agent-route --mode shadow",
+        "timeout": 4
+      },
+      {
+        "type": "command",
+        "command": "dekide hook skill-suggest --mode shadow",
+        "timeout": 4
+      }
+    ]
+  }
+}
