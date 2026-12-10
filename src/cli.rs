@@ -60,8 +60,8 @@ enum Command {
     },
     /// Evaluate a policy against a labeled JSONL dataset
     Eval {
-        #[arg(long, value_name = "FILE")]
-        policy: PathBuf,
+        #[arg(long, value_name = "POLICY")]
+        policy: String,
         #[arg(long, value_name = "FILE")]
         dataset: PathBuf,
         /// Shuffle choice order and inject adversarial text to measure flip rate
@@ -82,6 +82,8 @@ enum Command {
         #[arg(long)]
         long_context: bool,
     },
+    /// Run the stdio JSON-RPC 2.0 MCP server
+    Mcp,
 }
 #[derive(Args, Default)]
 struct Options {
@@ -362,14 +364,7 @@ pub fn run() -> Result<()> {
             model,
             long_context,
         } => {
-            let policy_text = fs::read_to_string(&policy)?;
-            let spec: PolicySpec = serde_json::from_str(&policy_text).map_err(|e| {
-                format!(
-                    "Invalid policy JSON at line {}, column {}: {e}",
-                    e.line(),
-                    e.column()
-                )
-            })?;
+            let spec = load_policy(&policy)?;
             let cases = load_jsonl_dataset(&dataset)?;
             let base_dir = dataset
                 .parent()
@@ -388,6 +383,10 @@ pub fn run() -> Result<()> {
             };
             let report = run_eval(&client()?, &spec, &cases, &opts)?;
             serde_json::to_value(report)?
+        }
+        Command::Mcp => {
+            run_stdio(&client()?)?;
+            return Ok(());
         }
     };
     println!("{}", serde_json::to_string_pretty(&report)?);
