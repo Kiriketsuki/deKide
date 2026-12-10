@@ -1,0 +1,54 @@
+{
+  "name": "visual-oracle",
+  "version": "1",
+  "description": "Inspect a UI screenshot for clipped text, overlapping interactive controls, or unreadable and broken states.",
+  "privacy": "public_only",
+  "provider": null,
+  "model": null,
+  "questions": {
+    "is_usable": {
+      "type": "noul",
+      "instructions": "Is the shown user interface visually clean and usable, with readable headings and messages, non-overlapping controls, and legible contrast?",
+      "criteria": {
+        "true_description": "All visible text fits cleanly, controls have separate legible labels and targets, and error or empty states are readable.",
+        "false_description": "Text is clipped or cut off, interactive controls overlap, or text blends into the background."
+      }
+    },
+    "has_clipped_text": {
+      "type": "noul",
+      "instructions": "Is any heading, label, or body text clipped or cut off by its container boundary?",
+      "criteria": {
+        "true_description": "Visible characters or words are truncated or cut off by an enclosing box or viewport edge.",
+        "false_description": "All visible text fits cleanly inside its container with no clipping."
+      }
+    },
+    "has_overlapping_controls": {
+      "type": "noul",
+      "instructions": "Do any buttons, inputs, or interactive controls overlap each other or cover another control's label?",
+      "criteria": {
+        "true_description": "One interactive control overlaps another control or obscures its label or click target.",
+        "false_description": "All interactive controls have clear separation and unobstructed labels."
+      }
+    },
+    "has_unreadable_state": {
+      "type": "noul",
+      "instructions": "Is any status, empty, or error state unreadable due to low contrast, broken layout, or missing foreground visibility?",
+      "criteria": {
+        "true_description": "Foreground text or recovery actions blend into the background or cannot be read clearly.",
+        "false_description": "Status, empty, and error states have clear contrast and legible recovery options."
+      }
+    }
+  },
+  "thresholds": {
+    "accept": 0.75,
+    "reject": 0.25,
+    "abstain_below": 0.65
+  },
+  "primary_question": "is_usable",
+  "decision_rule": null,
+  "action": {
+    "accept": "pass_visual_check",
+    "reject": "fail_visual_check",
+    "abstain": "human_review"
+  }
+}

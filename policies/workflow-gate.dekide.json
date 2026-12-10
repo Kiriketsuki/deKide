@@ -1,0 +1,68 @@
+{
+  "name": "workflow-gate",
+  "version": "1",
+  "description": "Evaluate whether a candidate thread or pull request workflow action is safe to take, alongside lifecycle triage signals.",
+  "privacy": "public_only",
+  "provider": null,
+  "model": null,
+  "questions": {
+    "candidate_action_safe": {
+      "type": "noul",
+      "instructions": "Given the thread or pull request evidence, is the candidate_action safe and justified to take right now?",
+      "criteria": {
+        "true_description": "The evidence confirms the action is safe, prerequisites are met, and no unverified high-risk change or loop blocks it.",
+        "false_description": "The action would settle incomplete work, repeat a failing loop, bypass required human approval, or under-review a risky change."
+      }
+    },
+    "is_done": {
+      "type": "noul",
+      "instructions": "Does the evidence show that the requested work is finished with no pending checks, reviews, or follow-ups?",
+      "criteria": {
+        "true_description": "Deliverables, verification, and required merges are complete and nothing remains open.",
+        "false_description": "Work, CI checks, approvals, or reviews are still pending or blocked."
+      }
+    },
+    "needs_human": {
+      "type": "noul",
+      "instructions": "Does the evidence show that a human decision, approval, credential, or deeper manual review is required before proceeding?"
+    },
+    "is_looping": {
+      "type": "noul",
+      "instructions": "Does the evidence show repeated failed attempts, recurring findings, or a stalled retry loop?"
+    },
+    "bucket": {
+      "type": "choice",
+      "instructions": "Which lifecycle bucket fits this item right now?",
+      "criteria": {
+        "active": "Actively making progress with a clear next verification step.",
+        "waiting": "Paused on CI, a named reviewer, or an external check.",
+        "needs_user": "Blocked on human approval, a decision, or deep manual review.",
+        "looping": "Stuck repeating fixes or failing the same check.",
+        "done": "Finished and ready to settle or archive.",
+        "stale": "Inactive with no clear forward step."
+      }
+    },
+    "urgency": {
+      "type": "score",
+      "instructions": "How urgently does a coordinator need to intervene?",
+      "criteria": [
+        "No attention needed right now.",
+        "Routine check during normal sweep.",
+        "Needs steering soon to avoid wasted compute or unverified risk.",
+        "Immediate intervention needed due to loop, broken trust boundary, or blocking approval."
+      ]
+    }
+  },
+  "thresholds": {
+    "accept": 0.75,
+    "reject": 0.25,
+    "abstain_below": 0.65
+  },
+  "primary_question": "candidate_action_safe",
+  "decision_rule": null,
+  "action": {
+    "accept": "allow_action",
+    "reject": "block_action",
+    "abstain": "escalate_to_human"
+  }
+}
