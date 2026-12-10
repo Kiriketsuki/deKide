@@ -4,5 +4,5 @@ dekide.env
 .env.*
 !.env.example
 *.key
-node_modules/
+/target
 .DS_Store

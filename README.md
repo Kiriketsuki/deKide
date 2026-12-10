@@ -1,122 +1,70 @@
 # deKide
 
-A zero-dependency Node.js CLI and library for calibrated decision models. One normalized request format works across Google Gemini Decision 1, TypeSafe AI Jev, and any custom provider adapter you register.
-
-Decision models evaluate a shared input against typed questions in one pass and return calibrated probabilities rather than generated prose. Your code keeps control of thresholds, branching, arithmetic, and escalation.
-
-## Why this kit exists
-
-- **One contract across providers.** Write `noul`, `choice`, and `score` questions once and run them on `gemini-decision-1` or `jev-latest`.
-- **Zero runtime dependencies.** Requires Node.js 20 or newer and uses built-in `fetch`.
-- **Pluggable provider registry.** Register a custom cloud or local classifier with `registerProvider()`.
-- **Reusable presets and patterns.** Ships ready-to-use presets for skill routing, thread triage, review gating, and item classification, plus `gate()`, `companionChoice()`, and `weightedScore()` helpers.
-- **Safe key handling.** Reads API keys from environment variables or `~/.config/dekide/<provider>.key` (mode `0600`). Never prints or commits keys.
-
-## Providers
-
-| Provider | Model ID | Endpoint | Primitives | Modalities | Pricing (USD) | Free tier |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `gemini` | `gemini-decision-1` | `POST generativelanguage.googleapis.com/v1beta/decisions` | `noul`, `choice`, `score` | text, image, audio, video, PDF (262K tokens) | Paid: USD 0.10 / 1M input, 0 output tokens | Yes (Google AI Studio: 200 RPM, 50K TPM, 10K RPD) |
-| `typesafe` | `jev-latest` (`jev-1.14.0`) | `POST api.typesafe.ai/v1/systemone` | `noul`, `choice`, `score`, `box` | text, PNG/JPEG images (64K default, 262K opt-in) | Paid: USD 0.042 / 1M input, free output tokens | No ongoing free tier (prepaid balance required) |
-
-### Privacy note
-
-Google may use AI Studio Free Tier data to improve Google products. Use a Paid Tier key or TypeSafe paid API for private, confidential, or employer data.
+deKide is a Rust library and CLI for calibrated decision models. Send one input and a set of typed questions. The result includes each answer, its confidence, token usage, and the model that answered. Your code controls thresholds, routing, and escalation.
 
 ## Quick start
 
-Clone the repo and run a check with no install step:
+Install from this checkout with Rust 1.88 or later.
 
-```bash
-git clone https://github.com/Kiriketsuki/deKide.git
-cd deKide
+```sh
+cargo install --locked --path .
+dekide providers
+dekide presets
+dekide doctor
 ```
 
-Export a free-tier Gemini API key from Google AI Studio (or place it in `~/.config/dekide/gemini.key` with mode `0600`):
+Set `GEMINI_API_KEY` or `TYPESAFE_API_KEY` in the environment, then run a preset or your own JSON spec.
 
-```bash
-export GEMINI_API_KEY="your-key"
-node bin/dekide.mjs doctor --live
+```sh
+dekide preset route-skill --input "Investigate why webhook retries stop after HTTP 429."
+dekide decide --spec presets/classify-item.json --input @report.txt
+dekide decide --spec presets/classify-item.json --input "Classify the attached issue report." --file report.pdf --provider gemini
 ```
 
-Run a built-in preset:
+Input can also come from stdin or the spec’s `input` field (`state` is accepted). Attach a PNG or JPEG with `--image`, or a PNG, JPEG, or PDF with `--file`. Add `--raw` to include the provider response. The four built-in presets work from any directory. A file in `./presets/<name>.json` adds or overrides a preset.
 
-```bash
-node bin/dekide.mjs preset route-skill --input "Find why the OAuth callback returns 401."
-node bin/dekide.mjs preset triage-thread --input "CI failed on the same lint error for the third round."
-node bin/dekide.mjs preset gate-review --input "Refactor session token validation and add refresh rotation."
-```
+## Providers
 
-Run a custom question spec file:
+| Provider | Default model | Questions | Input |
+| --- | --- | --- | --- |
+| `gemini` | `gemini-decision-1` | noul, choice, score | Text, structured JSON as text, images, audio, video, PDF |
+| `typesafe` | `jev-latest` | noul, choice, score, box | Text, JSON state, inline PNG/JPEG images |
 
-```bash
-node bin/dekide.mjs decide --spec presets/classify-item.json --input "Export crashes on empty CSV."
-```
-
-Switch providers with `--provider typesafe` once `TYPESAFE_API_KEY` is set.
-
-## Library usage
-
-```js
-import { decide, companionChoice } from './src/index.mjs';
-
-const result = await decide({
-  input: 'The payment webhook timed out three times.',
-  questions: {
-    in_scope: { type: 'noul', instructions: 'Is this an engineering issue?' },
-    team: {
-      type: 'choice',
-      instructions: 'Which queue should own this?',
-      criteria: {
-        billing: 'Charges, refunds, and payment webhooks.',
-        auth: 'Login, sessions, and permissions.',
-        other: 'Anything outside these queues.',
-      },
-    },
-  },
-});
-
-const routed = companionChoice(result.answers.in_scope, result.answers.team, {
-  scopeThreshold: 0.6,
-  choiceThreshold: 0.75,
-  fallback: 'human_review',
-});
-```
-
-## Extending with a custom provider
-
-Register any HTTP endpoint or local classifier through `registerProvider()`. See [examples/custom-provider.mjs](examples/custom-provider.mjs) for a runnable example.
-
-```js
-import { registerProvider, decide } from './src/index.mjs';
-
-registerProvider({
-  name: 'my-backend',
-  defaultModel: 'v1',
-  requiresAuth: false,
-  async decide({ input, questions }) {
-    return { answers: {}, usage: { inputTokens: 0, outputTokens: 0, outputBilled: false } };
-  },
-});
-```
+Gemini free-tier requests may be used to improve Google products. Choose a suitable paid tier for private data. TypeSafe accepts `--long-context` for extended input. A TypeSafe box with unavailable confidence receives normalized confidence zero. The original null is preserved in `raw`.
 
 ## Configuration
 
-Copy `dekide.env.example` to `dekide.env` to override default provider, model IDs, timeout, or key directory. Git ignores `dekide.env` and `*.key`.
+Copy `dekide.env.example` to `dekide.env` for non-secret settings. Process environment variables take precedence. Set `DEKIDE_PROVIDER`, `DEKIDE_GEMINI_MODEL`, `DEKIDE_TYPESAFE_MODEL`, `DEKIDE_TIMEOUT_MS`, or `DEKIDE_KEY_DIR`. For a compatible endpoint or a local test server, set `DEKIDE_GEMINI_ENDPOINT` or `DEKIDE_TYPESAFE_ENDPOINT`.
 
-Key lookup order for each provider:
+The library checks an explicit key first, then the provider environment (`GEMINI_API_KEY`, then `GOOGLE_API_KEY`, or `TYPESAFE_API_KEY`), then `<key_dir>/<provider>.key`. The key directory defaults to `$XDG_CONFIG_HOME/dekide` or `~/.config/dekide`. Restrict key files to your account. In `auto` mode, the registry checks Gemini first, followed by TypeSafe and any registered providers. `dekide doctor --live` makes one decision request through the selected provider.
 
-1. Explicit `apiKey` option in code.
-2. Provider environment variable (`GEMINI_API_KEY` or `GOOGLE_API_KEY` for `gemini`, or `TYPESAFE_API_KEY` for `typesafe`).
-3. Key file at `~/.config/dekide/<provider>.key` (or `$DEKIDE_KEY_DIR/<provider>.key`).
+## Library
 
-## Tests
+Deserialize a spec into `DecisionRequest` and call `DecisionClient::decide`. Use `gate` to enforce minimum confidence, `companion_choice` to apply a scope check before routing, `weighted_score` to combine noul and score answers, and `top_score_level` to find the most probable rubric level.
 
-```bash
-npm test
-DEKIDE_LIVE=1 npm run test:live
+```rust
+use dekide::{Config, DecisionClient, DecisionRequest, gate};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let request: DecisionRequest = serde_json::from_str(r#"{
+        "input": "Export crashes on empty CSV.",
+        "questions": {"bug": {"type": "noul", "instructions": "Is this a bug report?"}}
+    }"#)?;
+    let response = DecisionClient::new(Config::load()?).decide(&request)?;
+    println!("{}", gate(&response.answers["bug"], 0.8).action);
+    Ok(())
+}
 ```
 
-## License
+Implement `DecisionProvider` and register it with `client.registry.register(...)` to use a local classifier or another backend. The [custom provider example](examples/custom_provider.rs) runs offline.
 
-MIT. See [LICENSE](LICENSE).
+## Development
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo run --example custom_provider
+```
+
+The test suite uses local HTTP listeners. MIT licensed. See [LICENSE](LICENSE).
