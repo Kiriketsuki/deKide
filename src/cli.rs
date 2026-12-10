@@ -37,6 +37,18 @@ enum Command {
     },
     /// List embedded and local presets
     Presets,
+    /// Evaluate input against a declarative policy bundle
+    Policy {
+        /// Policy name, path to a *.dekide.json file, or legacy preset name
+        name: String,
+        #[command(flatten)]
+        options: Options,
+        /// Allow evaluating private or unverified repositories on Gemini Free Tier
+        #[arg(long)]
+        allow_private: bool,
+    },
+    /// List embedded and local policy bundles
+    Policies,
     /// Show available providers and key sources
     Providers,
     /// Inspect configuration and optionally run a live decision
@@ -255,6 +267,30 @@ pub fn run() -> Result<()> {
     let client = || Config::load().map(DecisionClient::new);
     let report = match args.command {
         Command::Presets => list_presets()?,
+        Command::Policies => json!({ "policies": list_policies()? }),
+        Command::Policy {
+            name,
+            options,
+            allow_private,
+        } => {
+            let spec = load_policy(&name)?;
+            let input = read_input(&options, None)?;
+            let eval = evaluate_policy(
+                &client()?,
+                &spec,
+                input,
+                &PolicyEvalOptions {
+                    provider: options.provider,
+                    model: options.model,
+                    long_context: options.long_context,
+                    raw: options.raw,
+                    allow_private,
+                    check_privacy: true,
+                    ..Default::default()
+                },
+            )?;
+            serde_json::to_value(eval)?
+        }
         Command::Providers => provider_report(&client()?)?,
         Command::Doctor { live, provider } => {
             let client = client()?;

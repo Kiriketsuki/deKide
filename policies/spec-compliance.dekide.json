@@ -1,0 +1,46 @@
+{
+  "name": "spec-compliance",
+  "version": "1",
+  "description": "Evaluate whether a code diff satisfies every listed acceptance criterion without missing requirements or introducing obvious regression risk.",
+  "privacy": "public_only",
+  "provider": null,
+  "model": null,
+  "questions": {
+    "meets_all_criteria": {
+      "type": "noul",
+      "instructions": "Does the diff satisfy every listed acceptance criterion completely and accurately?",
+      "criteria": {
+        "true_description": "Every listed acceptance criterion is directly fulfilled by the diff with no omitted requirement or broken edge case.",
+        "false_description": "One or more acceptance criteria are missed, partially implemented, or contradicted by the diff."
+      }
+    },
+    "has_missing_requirement": {
+      "type": "noul",
+      "instructions": "Does the diff leave any listed acceptance criterion unimplemented or incomplete?",
+      "criteria": {
+        "true_description": "At least one stated requirement or edge case in the acceptance criteria is missing from the diff.",
+        "false_description": "All listed requirements are addressed in the diff."
+      }
+    },
+    "introduces_regression_risk": {
+      "type": "noul",
+      "instructions": "Does the diff introduce an obvious correctness bug, unsafe edge case, or drop required existing behavior?",
+      "criteria": {
+        "true_description": "The diff removes required existing behavior, weakens validation, or introduces a clear defect.",
+        "false_description": "The diff preserves existing guarantees and introduces no obvious regression."
+      }
+    }
+  },
+  "thresholds": {
+    "accept": 0.75,
+    "reject": 0.25,
+    "abstain_below": 0.65
+  },
+  "primary_question": "meets_all_criteria",
+  "decision_rule": null,
+  "action": {
+    "accept": "approve_spec_compliance",
+    "reject": "request_changes",
+    "abstain": "human_review"
+  }
+}

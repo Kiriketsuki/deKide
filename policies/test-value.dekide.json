@@ -1,0 +1,53 @@
+{
+  "name": "test-value",
+  "version": "1",
+  "description": "Evaluate whether a proposed test verifies real new behavior instead of mocking the subject away or duplicating existing coverage.",
+  "privacy": "public_only",
+  "provider": null,
+  "model": null,
+  "questions": {
+    "kills_new_behavior": {
+      "type": "noul",
+      "instructions": "Would this test fail if the target production behavior were broken or reverted?",
+      "criteria": {
+        "true_description": "The test exercises the real behavior and asserts a meaningful outcome that would fail on regression.",
+        "false_description": "The test passes trivially, asserts only tautologies, or never exercises the new behavior."
+      }
+    },
+    "mocks_subject_away": {
+      "type": "noul",
+      "instructions": "Does the test mock or stub out the core logic it claims to verify?",
+      "criteria": {
+        "true_description": "The assertions mostly verify mock calls or stubbed return values rather than real logic.",
+        "false_description": "Any doubles only isolate external boundaries while the subject under test runs for real."
+      }
+    },
+    "duplicates_existing_test": {
+      "type": "noul",
+      "instructions": "Does this test merely duplicate coverage already provided by an existing test case without adding a new edge case or invariant?",
+      "criteria": {
+        "true_description": "The scenario and assertions repeat an existing test with no distinct branch, failure mode, or contract.",
+        "false_description": "The test covers a distinct scenario, edge case, or regression not covered elsewhere."
+      }
+    }
+  },
+  "thresholds": {
+    "accept": 0.75,
+    "reject": 0.25,
+    "abstain_below": 0.65
+  },
+  "primary_question": null,
+  "decision_rule": {
+    "type": "weighted_noul",
+    "weights": {
+      "kills_new_behavior": 0.5,
+      "mocks_subject_away": -0.25,
+      "duplicates_existing_test": -0.25
+    }
+  },
+  "action": {
+    "accept": "keep_test",
+    "reject": "drop_or_rewrite_test",
+    "abstain": "human_review"
+  }
+}
