@@ -1,0 +1,8 @@
+{
+  "session_id": "2c57b216-b06a-4cac-8200-000000000003",
+  "transcript_path": "C:/dev/replay/claude/2c57b216-b06a-4cac-8200-000000000003.jsonl",
+  "cwd": "C:/dev/public/deKide",
+  "permission_mode": "default",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "Rewrite this documentation so it reads like our house style, then score the result with kilint."
+}

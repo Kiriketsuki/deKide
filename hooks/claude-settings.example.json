@@ -1,0 +1,33 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "dekide hook agent-route --mode shadow",
+            "timeout": 4
+          },
+          {
+            "type": "command",
+            "command": "dekide hook skill-suggest --mode shadow",
+            "timeout": 4
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "dekide hook diff-risk-gate --mode shadow",
+            "timeout": 4,
+            "if": "Bash(git diff *)"
+          }
+        ]
+      }
+    ]
+  }
+}

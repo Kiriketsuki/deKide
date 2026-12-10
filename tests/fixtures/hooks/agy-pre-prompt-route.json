@@ -1,0 +1,14 @@
+{
+  "conversationId": "2c57b216-b06a-4cac-8200-000000000009",
+  "workspacePaths": [
+    "C:/dev/public/deKide"
+  ],
+  "transcriptPath": "C:/dev/replay/antigravity/brain/2c57b216-b06a-4cac-8200-000000000009/.system_generated/logs/transcript.jsonl",
+  "artifactDirectoryPath": "C:/dev/replay/antigravity/brain/2c57b216-b06a-4cac-8200-000000000009",
+  "modelName": "gemini-3.6-flash-medium",
+  "lastUserInput": "Investigate why the provider registry tests pass individually but fail when run together. Find the shared state and suggest a regression test.",
+  "hookEventName": "PreInvocation",
+  "cwd": "C:/dev/public/deKide",
+  "invocationNum": 0,
+  "initialNumSteps": 1
+}
