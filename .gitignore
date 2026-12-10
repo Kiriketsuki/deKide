@@ -1,5 +1,5 @@
 # Local non-secret configuration and secret files stay untracked.
-kidecide.env
+dekide.env
 .env
 .env.*
 !.env.example

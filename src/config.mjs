@@ -25,10 +25,10 @@ export function parseEnvFile(filePath) {
 }
 
 export function defaultKeyDir(env = process.env) {
-  if (env.KIDECIDE_KEY_DIR) return expandHome(env.KIDECIDE_KEY_DIR);
+  if (env.DEKIDE_KEY_DIR) return expandHome(env.DEKIDE_KEY_DIR);
   const xdg = env.XDG_CONFIG_HOME;
-  if (xdg) return path.join(xdg, 'kidecide');
-  return path.join(os.homedir(), '.config', 'kidecide');
+  if (xdg) return path.join(xdg, 'dekide');
+  return path.join(os.homedir(), '.config', 'dekide');
 }
 
 function expandHome(p) {
@@ -39,16 +39,16 @@ function expandHome(p) {
 }
 
 /**
- * Load merged non-secret runtime settings from kidecide.env (if present) and env vars.
+ * Load merged non-secret runtime settings from dekide.env (if present) and env vars.
  */
 export function loadConfig({ cwd = process.cwd(), env = process.env } = {}) {
-  const fileVals = parseEnvFile(path.join(cwd, 'kidecide.env'));
+  const fileVals = parseEnvFile(path.join(cwd, 'dekide.env'));
   const merged = { ...fileVals, ...env };
-  const timeoutRaw = Number(merged.KIDECIDE_TIMEOUT_MS);
+  const timeoutRaw = Number(merged.DEKIDE_TIMEOUT_MS);
   return {
-    provider: (merged.KIDECIDE_PROVIDER || 'auto').trim().toLowerCase(),
-    geminiModel: (merged.KIDECIDE_GEMINI_MODEL || 'gemini-decision-1').trim(),
-    typesafeModel: (merged.KIDECIDE_TYPESAFE_MODEL || 'jev-latest').trim(),
+    provider: (merged.DEKIDE_PROVIDER || 'auto').trim().toLowerCase(),
+    geminiModel: (merged.DEKIDE_GEMINI_MODEL || 'gemini-decision-1').trim(),
+    typesafeModel: (merged.DEKIDE_TYPESAFE_MODEL || 'jev-latest').trim(),
     timeoutMs: Number.isFinite(timeoutRaw) && timeoutRaw > 0 ? timeoutRaw : 15000,
     keyDir: defaultKeyDir(merged),
   };

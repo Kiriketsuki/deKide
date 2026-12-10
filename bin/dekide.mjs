@@ -10,18 +10,18 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PRESETS_DIR = path.resolve(HERE, '..', 'presets');
 
 function usage() {
-  console.log(`kidecide — CLI for calibrated decision models (Gemini Decision 1, TypeSafe Jev, custom providers)
+  console.log(`dekide â€” CLI for calibrated decision models (Gemini Decision 1, TypeSafe Jev, custom providers)
 
 Usage:
-  kidecide decide --spec <spec.json> [--input <text|@file>] [--provider <auto|gemini|typesafe>] [--model <id>] [--long-context] [--raw]
-  kidecide preset <name> [--input <text|@file>] [--provider <auto|gemini|typesafe>] [--model <id>] [--raw]
-  kidecide providers
-  kidecide presets
-  kidecide doctor [--live] [--provider <auto|gemini|typesafe>]
+  dekide decide --spec <spec.json> [--input <text|@file>] [--provider <auto|gemini|typesafe>] [--model <id>] [--long-context] [--raw]
+  dekide preset <name> [--input <text|@file>] [--provider <auto|gemini|typesafe>] [--model <id>] [--raw]
+  dekide providers
+  dekide presets
+  dekide doctor [--live] [--provider <auto|gemini|typesafe>]
 
 Notes:
   - Omit --input to pipe input from stdin.
-  - Keys come from GEMINI_API_KEY / GOOGLE_API_KEY, TYPESAFE_API_KEY, or ~/.config/kidecide/<provider>.key.
+  - Keys come from GEMINI_API_KEY / GOOGLE_API_KEY, TYPESAFE_API_KEY, or ~/.config/dekide/<provider>.key.
   - Never commit API keys.`);
 }
 
@@ -191,7 +191,7 @@ async function main() {
     }
     return cmdDecide(specPath, flags);
   }
-  throw new Error(`Unknown command "${cmd}". Run "kidecide --help" for usage.`);
+  throw new Error(`Unknown command "${cmd}". Run "dekide --help" for usage.`);
 }
 
 main().catch((err) => {

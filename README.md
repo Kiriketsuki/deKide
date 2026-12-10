@@ -1,4 +1,4 @@
-# kidecide
+# deKide
 
 A zero-dependency Node.js CLI and library for calibrated decision models. One normalized request format works across Google Gemini Decision 1, TypeSafe AI Jev, and any custom provider adapter you register.
 
@@ -10,7 +10,7 @@ Decision models evaluate a shared input against typed questions in one pass and 
 - **Zero runtime dependencies.** Requires Node.js 20 or newer and uses built-in `fetch`.
 - **Pluggable provider registry.** Register a custom cloud or local classifier with `registerProvider()`.
 - **Reusable presets and patterns.** Ships ready-to-use presets for skill routing, thread triage, review gating, and item classification, plus `gate()`, `companionChoice()`, and `weightedScore()` helpers.
-- **Safe key handling.** Reads API keys from environment variables or `~/.config/kidecide/<provider>.key` (mode `0600`). Never prints or commits keys.
+- **Safe key handling.** Reads API keys from environment variables or `~/.config/dekide/<provider>.key` (mode `0600`). Never prints or commits keys.
 
 ## Providers
 
@@ -28,29 +28,29 @@ Google may use AI Studio Free Tier data to improve Google products. Use a Paid T
 Clone the repo and run a check with no install step:
 
 ```bash
-git clone https://github.com/Kiriketsuki/kidecide.git
-cd kidecide
+git clone https://github.com/Kiriketsuki/deKide.git
+cd deKide
 ```
 
-Export a free-tier Gemini API key from Google AI Studio (or place it in `~/.config/kidecide/gemini.key` with mode `0600`):
+Export a free-tier Gemini API key from Google AI Studio (or place it in `~/.config/dekide/gemini.key` with mode `0600`):
 
 ```bash
 export GEMINI_API_KEY="your-key"
-node bin/kidecide.mjs doctor --live
+node bin/dekide.mjs doctor --live
 ```
 
 Run a built-in preset:
 
 ```bash
-node bin/kidecide.mjs preset route-skill --input "Find why the OAuth callback returns 401."
-node bin/kidecide.mjs preset triage-thread --input "CI failed on the same lint error for the third round."
-node bin/kidecide.mjs preset gate-review --input "Refactor session token validation and add refresh rotation."
+node bin/dekide.mjs preset route-skill --input "Find why the OAuth callback returns 401."
+node bin/dekide.mjs preset triage-thread --input "CI failed on the same lint error for the third round."
+node bin/dekide.mjs preset gate-review --input "Refactor session token validation and add refresh rotation."
 ```
 
 Run a custom question spec file:
 
 ```bash
-node bin/kidecide.mjs decide --spec presets/classify-item.json --input "Export crashes on empty CSV."
+node bin/dekide.mjs decide --spec presets/classify-item.json --input "Export crashes on empty CSV."
 ```
 
 Switch providers with `--provider typesafe` once `TYPESAFE_API_KEY` is set.
@@ -102,19 +102,19 @@ registerProvider({
 
 ## Configuration
 
-Copy `kidecide.env.example` to `kidecide.env` to override default provider, model IDs, timeout, or key directory. Git ignores `kidecide.env` and `*.key`.
+Copy `dekide.env.example` to `dekide.env` to override default provider, model IDs, timeout, or key directory. Git ignores `dekide.env` and `*.key`.
 
 Key lookup order for each provider:
 
 1. Explicit `apiKey` option in code.
 2. Provider environment variable (`GEMINI_API_KEY` or `GOOGLE_API_KEY` for `gemini`, or `TYPESAFE_API_KEY` for `typesafe`).
-3. Key file at `~/.config/kidecide/<provider>.key` (or `$KIDECIDE_KEY_DIR/<provider>.key`).
+3. Key file at `~/.config/dekide/<provider>.key` (or `$DEKIDE_KEY_DIR/<provider>.key`).
 
 ## Tests
 
 ```bash
 npm test
-KIDECIDE_LIVE=1 npm run test:live
+DEKIDE_LIVE=1 npm run test:live
 ```
 
 ## License

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { decide, companionChoice } from '../src/index.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const LIVE = process.env.KIDECIDE_LIVE === '1';
+const LIVE = process.env.DEKIDE_LIVE === '1';
 
 test('live smoke test against gemini-decision-1 free tier', { skip: !LIVE }, async () => {
   const spec = JSON.parse(

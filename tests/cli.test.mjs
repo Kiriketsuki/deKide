@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const BIN = path.resolve(HERE, '..', 'bin', 'kidecide.mjs');
+const BIN = path.resolve(HERE, '..', 'bin', 'dekide.mjs');
 
 function runCli(args, env = {}) {
   return execFileSync(process.execPath, [BIN, ...args], {

@@ -52,7 +52,7 @@ export function resolveProvider(requested = 'auto', { env = process.env, keyDir,
     if (key) return provider;
   }
   throw new Error(
-    'No configured decision provider found. Set GEMINI_API_KEY (free tier in Google AI Studio) or TYPESAFE_API_KEY, or place a key file in ~/.config/kidecide/<provider>.key.',
+    'No configured decision provider found. Set GEMINI_API_KEY (free tier in Google AI Studio) or TYPESAFE_API_KEY, or place a key file in ~/.config/dekide/<provider>.key.',
   );
 }
 

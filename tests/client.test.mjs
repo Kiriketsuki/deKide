@@ -219,7 +219,7 @@ test('custom provider registration works through decide()', async () => {
 });
 
 test('resolveApiKey reads key file fallback without requiring env var', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kidecide-key-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dekide-key-'));
   try {
     fs.writeFileSync(path.join(dir, 'gemini.key'), 'file-secret-value\n', 'utf8');
     const resolved = resolveApiKey(geminiProvider, { env: {}, keyDir: dir });
