@@ -58,6 +58,30 @@ enum Command {
         #[arg(long)]
         provider: Option<String>,
     },
+    /// Evaluate a policy against a labeled JSONL dataset
+    Eval {
+        #[arg(long, value_name = "FILE")]
+        policy: PathBuf,
+        #[arg(long, value_name = "FILE")]
+        dataset: PathBuf,
+        /// Shuffle choice order and inject adversarial text to measure flip rate
+        #[arg(long)]
+        perturb: bool,
+        /// Deterministic seed for perturbation testing
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        /// Number of equal-width bins for binned ECE
+        #[arg(long, default_value_t = 10)]
+        bins: usize,
+        /// Provider name or auto
+        #[arg(long)]
+        provider: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        /// Enable TypeSafe long context
+        #[arg(long)]
+        long_context: bool,
+    },
 }
 #[derive(Args, Default)]
 struct Options {
@@ -328,6 +352,43 @@ pub fn run() -> Result<()> {
             decide(&client()?, parse_spec(&fs::read_to_string(spec)?)?, options)?
         }
         Command::Preset { name, options } => decide(&client()?, preset(&name)?, options)?,
+        Command::Eval {
+            policy,
+            dataset,
+            perturb,
+            seed,
+            bins,
+            provider,
+            model,
+            long_context,
+        } => {
+            let policy_text = fs::read_to_string(&policy)?;
+            let spec: PolicySpec = serde_json::from_str(&policy_text).map_err(|e| {
+                format!(
+                    "Invalid policy JSON at line {}, column {}: {e}",
+                    e.line(),
+                    e.column()
+                )
+            })?;
+            let cases = load_jsonl_dataset(&dataset)?;
+            let base_dir = dataset
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."))
+                .to_path_buf();
+            let opts = EvalOptions {
+                num_bins: bins,
+                perturb,
+                seed,
+                base_dir,
+                provider,
+                model,
+                long_context,
+                ..Default::default()
+            };
+            let report = run_eval(&client()?, &spec, &cases, &opts)?;
+            serde_json::to_value(report)?
+        }
     };
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
