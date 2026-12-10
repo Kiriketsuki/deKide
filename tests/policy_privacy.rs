@@ -920,6 +920,7 @@ fn datasets_have_parseable_records_balanced_labels_and_valid_png_fixtures() {
 
     for (policy, minimum) in [
         ("spec-compliance", 10usize),
+        ("test-value", 12usize),
         ("workflow-gate", 10usize),
         ("visual-oracle", 6usize),
     ] {

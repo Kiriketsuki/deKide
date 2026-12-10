@@ -32,9 +32,9 @@
     }
   },
   "thresholds": {
-    "accept": 0.75,
-    "reject": 0.25,
-    "abstain_below": 0.65
+    "accept": 0.85,
+    "reject": 0.15,
+    "abstain_below": 0.8
   },
   "primary_question": "meets_all_criteria",
   "decision_rule": null,

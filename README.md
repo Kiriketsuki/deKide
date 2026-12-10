@@ -1,46 +1,90 @@
 # deKide
 
-deKide is a Rust library and CLI for calibrated decision models. Send one input and a set of typed questions. The result includes each answer, its confidence, token usage, and the model that answered. Your code controls thresholds, routing, and escalation.
+`deKide` is a Rust library, CLI, stdio MCP server, and harness hook binary for calibrated decision models. It separates the Policy Decision Point (PDP) from the Policy Enforcement Point (PEP). You send one input and typed questions (`noul`, `choice`, `score`, `box`), and `deKide` returns calibrated probabilities, confidence values, selective verdicts (`accept`, `reject`, `abstain`), and token usage.
 
-## Quick start
+## Architecture
+
+- **Core engine (`src/client.rs`, `src/providers/`)**: Calls Google `gemini-decision-1`, TypeSafe `jev-latest`, or custom Rust providers with bounded retries and automatic secret scrubbing.
+- **Declarative policies (`policies/*.dekide.json`)**: Bundles questions, privacy requirements, `weighted_noul` or single-question decision rules, and empirically tuned selective-prediction thresholds.
+- **Free-Tier privacy guard (`src/privacy.rs`)**: Fails closed on Gemini Free Tier unless GitHub confirms the repository is public (24-hour cache), `DEKIDE_PUBLIC_REPOS` allowlists it, or you pass an override (`DEKIDE_PAID_TIER=1`, `DEKIDE_ALLOW_PRIVATE=1`, or `--allow-private`).
+- **Calibration harness (`src/eval.rs`)**: Measures Brier score, binned ECE, precision/recall, risk-coverage sweeps (`0.50..0.95`), finite-sample split conformal quantiles, and `--perturb` flip rates.
+- **Integrations (`src/mcp.rs`, `src/hooks.rs`)**: Exposes a zero-dependency stdio JSON-RPC 2.0 MCP server (`dekide mcp`) and opt-in native hooks (`dekide hook`) with shadow logging and fail-open timeouts.
+
+## Installation and Quick Start
 
 Install from this checkout with Rust 1.88 or later.
 
 ```sh
 cargo install --locked --path .
 dekide providers
-dekide presets
+dekide policies
 dekide doctor
 ```
 
-Set `GEMINI_API_KEY` or `TYPESAFE_API_KEY` in the environment, then run a preset or your own JSON spec.
+Set `GEMINI_API_KEY` or `TYPESAFE_API_KEY` in your environment. Then run a starter policy, a preset, or a custom JSON spec.
 
 ```sh
+dekide policy spec-compliance --input @diff.json
+dekide policy visual-oracle --image evals/fixtures/visual/header-layout-a.png
 dekide preset route-skill --input "Investigate why webhook retries stop after HTTP 429."
 dekide decide --spec presets/classify-item.json --input @report.txt
 dekide decide --spec presets/classify-item.json --input "Classify the attached issue report." --file report.pdf --provider gemini
 ```
 
-Input can also come from stdin or the spec’s `input` field (`state` is accepted). Attach a PNG or JPEG with `--image`, or a PNG, JPEG, or PDF with `--file`. Add `--raw` to include the provider response. The four built-in presets work from any directory. A file in `./presets/<name>.json` adds or overrides a preset.
+You can pass input with `--input` (text or `@path`), piped stdin, or the spec `input` field (`state` also works). Attach images with `--image` (PNG or JPEG) or documents with `--file` (PNG, JPEG, or PDF). Add `--raw` to keep the provider payload. Built-in policies and presets work from any directory. Files in `./policies/<name>.dekide.json` or `./presets/<name>.json` override or extend the embedded defaults.
 
-## Providers
+## CLI Reference
 
-| Provider | Default model | Questions | Input |
+| Command | Purpose |
+| --- | --- |
+| `dekide decide --spec <FILE>` | Run a raw JSON decision spec against the selected provider. |
+| `dekide policy <NAME_OR_PATH>` | Evaluate input against a `*.dekide.json` policy bundle with the privacy guard. |
+| `dekide policies` | List embedded starter policies and local `./policies/*.dekide.json` files. |
+| `dekide preset <NAME>` | Run an embedded or local `./presets/<NAME>.json` preset. |
+| `dekide presets` | List embedded and local presets. |
+| `dekide eval --policy <P> --dataset <D>` | Compute Brier, ECE, risk-coverage, conformal quantiles, and optional `--perturb` flip rates. |
+| `dekide mcp` | Run the stdio JSON-RPC 2.0 MCP server. See [docs/mcp.md](docs/mcp.md). |
+| `dekide hook <KIND>` | Run `agent-route`, `skill-suggest`, or `diff-risk-gate` in `shadow` or `active` mode. See [hooks/README.md](hooks/README.md). |
+| `dekide doctor [--live]` | Inspect providers, key resolution, and optional live connectivity. |
+| `dekide providers` | List registered providers, primitives, modalities, privacy notes, and key status. |
+
+## Providers and Configuration
+
+| Provider | Default model | Primitives | Modalities |
 | --- | --- | --- | --- |
-| `gemini` | `gemini-decision-1` | noul, choice, score | Text, structured JSON as text, images, audio, video, PDF |
-| `typesafe` | `jev-latest` | noul, choice, score, box | Text, JSON state, inline PNG/JPEG images |
+| `gemini` | `gemini-decision-1` | `noul`, `choice`, `score` | Text, JSON as text, image, audio, video, PDF |
+| `typesafe` | `jev-latest` | `noul`, `choice`, `score`, `box` | Text, JSON state, inline PNG/JPEG |
 
-Gemini free-tier requests may be used to improve Google products. Choose a suitable paid tier for private data. TypeSafe accepts `--long-context` for extended input. A TypeSafe box with unavailable confidence receives normalized confidence zero. The original null is preserved in `raw`.
+Google may use Gemini free-tier requests to improve its products. Use a paid-tier key (`DEKIDE_PAID_TIER=1`) or a private provider for private repositories. TypeSafe accepts `--long-context` for extended input. When TypeSafe returns a box with null confidence, `deKide` normalizes confidence to `0.0` and keeps the original null in `raw`.
 
-## Configuration
+Copy `dekide.env.example` to `dekide.env` for non-secret settings. Process environment variables override file values. Supported settings include `DEKIDE_PROVIDER`, `DEKIDE_GEMINI_MODEL`, `DEKIDE_TYPESAFE_MODEL`, `DEKIDE_TIMEOUT_MS`, `DEKIDE_KEY_DIR`, `DEKIDE_GEMINI_ENDPOINT`, and `DEKIDE_TYPESAFE_ENDPOINT`.
 
-Copy `dekide.env.example` to `dekide.env` for non-secret settings. Process environment variables take precedence. Set `DEKIDE_PROVIDER`, `DEKIDE_GEMINI_MODEL`, `DEKIDE_TYPESAFE_MODEL`, `DEKIDE_TIMEOUT_MS`, or `DEKIDE_KEY_DIR`. For a compatible endpoint or a local test server, set `DEKIDE_GEMINI_ENDPOINT` or `DEKIDE_TYPESAFE_ENDPOINT`.
+Key resolution checks an explicit key first, then environment variables (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `TYPESAFE_API_KEY`), then `<key_dir>/<provider>.key`. The key directory defaults to `$XDG_CONFIG_HOME/dekide` or `~/.config/dekide`. Restrict key files to your own user account. In `auto` mode, the registry checks `gemini`, then `typesafe`, then custom providers.
 
-The library checks an explicit key first, then the provider environment (`GEMINI_API_KEY`, then `GOOGLE_API_KEY`, or `TYPESAFE_API_KEY`), then `<key_dir>/<provider>.key`. The key directory defaults to `$XDG_CONFIG_HOME/dekide` or `~/.config/dekide`. Restrict key files to your account. In `auto` mode, the registry checks Gemini first, followed by TypeSafe and any registered providers. `dekide doctor --live` makes one decision request through the selected provider.
+## Empirical Calibration Summary
 
-## Library
+Live evaluation on `gemini-decision-1` Free Tier across 42 real labeled cases (`DEKIDE_LIVE=1 cargo test --test live -- --nocapture`, `--perturb` seed `42`):
 
-Deserialize a spec into `DecisionRequest` and call `DecisionClient::decide`. Use `gate` to enforce minimum confidence, `companion_choice` to apply a scope check before routing, `weighted_score` to combine noul and score answers, and `top_score_level` to find the most probable rubric level.
+| Policy pack | Cases | Tuned cutoffs (`accept` / `reject` / `abstain_below`) | Brier | ECE | Verdict acc | Abstention | Flip rate |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| `test-value` | 14 | `0.75` / `0.30` / `0.70` | 0.0932 | 0.2141 | 71.4% | 28.6% | 0.0% |
+| `spec-compliance` | 10 | `0.85` / `0.15` / `0.80` | 0.0052 | 0.0623 | 100.0% | 0.0% | 20.0% |
+| `workflow-gate` | 12 | `0.85` / `0.15` / `0.85` | 0.0018 | 0.0363 | 100.0% | 0.0% | 0.0% |
+| `visual-oracle` | 6 | `0.80` / `0.20` / `0.75` | 0.0481 | 0.1698 | 83.3% | 16.7% | 16.7% |
+| **Aggregate** | **42** | Empirically calibrated | **0.0397** | **0.1208** | **88.1%** | **11.9%** | **7.1%** |
+
+All 37 decided cases match ground truth (100.0% selective accuracy, mean latency `559.5 ms`, p50 `546 ms`, p95 `775 ms`). See [docs/calibration.md](docs/calibration.md) for mutant-injection methodology, A/B formulation data, threshold sweeps, and conformal quantiles.
+
+## Documentation
+
+- [Calibration and evaluation report](docs/calibration.md)
+- [MCP server setup and tool reference](docs/mcp.md)
+- [Opt-in native harness hooks](hooks/README.md)
+- [Evaluation datasets and schema](evals/datasets/README.md)
+
+## Rust Library
+
+Deserialize a request into `DecisionRequest` and call `DecisionClient::decide`. Use `evaluate_policy` for policy bundles and privacy checks. Use `gate`, `companion_choice`, `weighted_score`, and `top_score_level` to build deterministic control logic around calibrated outputs.
 
 ```rust
 use dekide::{Config, DecisionClient, DecisionRequest, gate};
@@ -56,7 +100,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Implement `DecisionProvider` and register it with `client.registry.register(...)` to use a local classifier or another backend. The [custom provider example](examples/custom_provider.rs) runs offline.
+Implement `DecisionProvider` and register it with `client.registry.register(...)` to plug in a local classifier or custom backend. The [custom provider example](examples/custom_provider.rs) runs offline.
 
 ## Development
 
@@ -67,4 +111,10 @@ cargo test
 cargo run --example custom_provider
 ```
 
-The test suite uses local HTTP listeners. MIT licensed. See [LICENSE](LICENSE).
+The default test suite uses local loopback HTTP listeners and runs offline with no API keys. To run the opt-in live Free-Tier evaluation across all 42 labeled cases, set `GEMINI_API_KEY` and run:
+
+```sh
+DEKIDE_LIVE=1 cargo test --test live -- --nocapture
+```
+
+MIT licensed. See [LICENSE](LICENSE).
