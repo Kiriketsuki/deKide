@@ -1,5 +1,5 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use dekide::*;
 use serde_json::{Value, json};
 use std::{
@@ -84,6 +84,62 @@ enum Command {
     },
     /// Run the stdio JSON-RPC 2.0 MCP server
     Mcp,
+    /// Run a native harness hook (reads JSON from stdin, fails open on error or privacy block)
+    Hook {
+        /// Hook to run
+        #[arg(value_enum)]
+        kind: CliHookKind,
+        /// Execution mode: shadow (log only, silent stdout) or active (compact JSON advisory)
+        #[arg(long, value_enum, default_value_t = CliHookMode::Shadow)]
+        mode: CliHookMode,
+        /// Path to append secret-scrubbed shadow JSONL entries
+        #[arg(long, value_name = "PATH")]
+        log: Option<PathBuf>,
+        /// Total execution timeout budget in milliseconds
+        #[arg(long, default_value_t = DEFAULT_HOOK_TIMEOUT_MS)]
+        timeout_ms: u64,
+        /// Provider name or auto
+        #[arg(long)]
+        provider: Option<String>,
+        /// Model ID override
+        #[arg(long)]
+        model: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CliHookKind {
+    #[value(name = "agent-route")]
+    AgentRoute,
+    #[value(name = "skill-suggest")]
+    SkillSuggest,
+    #[value(name = "diff-risk-gate")]
+    DiffRiskGate,
+}
+
+impl From<CliHookKind> for HookKind {
+    fn from(value: CliHookKind) -> Self {
+        match value {
+            CliHookKind::AgentRoute => Self::AgentRoute,
+            CliHookKind::SkillSuggest => Self::SkillSuggest,
+            CliHookKind::DiffRiskGate => Self::DiffRiskGate,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CliHookMode {
+    Shadow,
+    Active,
+}
+
+impl From<CliHookMode> for HookMode {
+    fn from(value: CliHookMode) -> Self {
+        match value {
+            CliHookMode::Shadow => Self::Shadow,
+            CliHookMode::Active => Self::Active,
+        }
+    }
 }
 #[derive(Args, Default)]
 struct Options {
@@ -386,6 +442,27 @@ pub fn run() -> Result<()> {
         }
         Command::Mcp => {
             run_stdio(&client()?)?;
+            return Ok(());
+        }
+        Command::Hook {
+            kind,
+            mode,
+            log,
+            timeout_ms,
+            provider,
+            model,
+        } => {
+            let outcome = run_hook_from_stdin(&HookOptions {
+                kind: kind.into(),
+                mode: mode.into(),
+                log_path: log,
+                timeout_ms,
+                provider,
+                model,
+            });
+            if let Some(stdout) = outcome.stdout {
+                println!("{stdout}");
+            }
             return Ok(());
         }
     };
