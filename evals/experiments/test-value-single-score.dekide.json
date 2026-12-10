@@ -1,0 +1,35 @@
+{
+  "name": "test-value-single-score",
+  "version": "1",
+  "description": "Single-score rubric baseline for evaluating whether a proposed unit test adds real regression-catching value.",
+  "privacy": "public_only",
+  "provider": null,
+  "model": null,
+  "questions": {
+    "test_value": {
+      "type": "score",
+      "instructions": "Rate the engineering value of the proposed candidate_test relative to target_function and existing_tests.",
+      "criteria": [
+        "No value: mocks or stubs away the real function under test, asserts only tautologies, or never exercises the subject.",
+        "Low value: duplicates existing_tests without covering a new branch, edge case, or failure mode.",
+        "Moderate value: calls the real target_function and checks valid behavior, but overlaps heavily with existing coverage or checks a weak invariant.",
+        "High value: exercises the real target_function on an uncovered branch, boundary, or regression case with concrete assertions that fail if that behavior breaks."
+      ]
+    }
+  },
+  "thresholds": {
+    "accept": 0.75,
+    "reject": 0.25,
+    "abstain_below": 0.65
+  },
+  "primary_question": "test_value",
+  "decision_rule": {
+    "type": "score",
+    "question": "test_value"
+  },
+  "action": {
+    "accept": "keep_test",
+    "reject": "drop_or_rewrite_test",
+    "abstain": "human_review"
+  }
+}
