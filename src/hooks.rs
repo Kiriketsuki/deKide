@@ -320,7 +320,8 @@ pub fn run_hook(raw_stdin: &str, opts: &HookOptions) -> HookOutcome {
     };
     config.timeout_ms = opts.timeout_ms.max(1);
 
-    let log_path = resolve_log_path(opts, &env, Some(&config.key_dir));
+    let effective_env = config.effective_env();
+    let log_path = resolve_log_path(opts, &effective_env, Some(&config.key_dir));
     let mut client = DecisionClient::new(config);
     let requested_provider = opts
         .provider
@@ -406,7 +407,7 @@ pub fn run_hook(raw_stdin: &str, opts: &HookOptions) -> HookOutcome {
         provider: provider_name.clone(),
         policy_privacy: PrivacyMode::PublicOnly,
         is_hook: true,
-        env: env.clone(),
+        env: effective_env,
         cache_path: Some(client.config.key_dir.join("public-repo-cache.json")),
         github_api_base: None,
         timeout: privacy_remaining.min(Duration::from_millis(MAX_PRIVACY_TIMEOUT_MS)),

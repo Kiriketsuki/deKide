@@ -587,11 +587,10 @@ pub fn evaluate_policy(
             .cwd
             .clone()
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-        let env = opts.env.clone().unwrap_or_else(|| {
-            std::env::vars_os()
-                .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-                .collect()
-        });
+        let env = opts
+            .env
+            .clone()
+            .unwrap_or_else(|| client.config.effective_env());
         let ctx = PrivacyCheckContext {
             cwd,
             provider: resolved_provider.name().to_owned(),

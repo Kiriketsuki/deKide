@@ -50,9 +50,13 @@ impl PrivacyCheckContext {
         policy_privacy: PrivacyMode,
         is_hook: bool,
     ) -> Self {
-        let env = std::env::vars_os()
-            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-            .collect();
+        let env = crate::Config::load_in(&cwd)
+            .map(|cfg| cfg.effective_env())
+            .unwrap_or_else(|_| {
+                std::env::vars_os()
+                    .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+                    .collect()
+            });
         Self {
             cwd,
             provider: provider.into(),

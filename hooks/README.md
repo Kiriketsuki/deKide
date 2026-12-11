@@ -7,7 +7,9 @@ These examples target the deKide build that provides `dekide hook <name> --mode 
 
 Start in shadow mode to record secret-scrubbed decisions in a local JSONL log without injecting suggestions or blocking tool calls. Each example gives the hook process four seconds, leaving room for deKide's shorter decision deadline. Remove the entries you added to disable the hooks.
 
-For Gemini Free Tier, deKide checks the working repository before sending hook input. It skips the provider call if the repository is private or if it cannot verify public status. The harness continues normally after a privacy skip, timeout, or provider error. A dedicated paid provider is an option for permitted private workloads.
+You can set default hook behavior in `<key_dir>/config.json` with `dekide config set hook-mode shadow`, `dekide config set hook-timeout-ms 2500`, and `dekide config set hook-log <PATH>`. Explicit `--mode`, `--timeout-ms`, and `--log` flags on `dekide hook` override saved defaults.
+
+For Gemini Free Tier, deKide checks the working repository before sending hook input. It skips the provider call if the repository is private or if it cannot verify public status. The harness continues normally after a privacy skip, timeout, or provider error. Run `dekide config set paid-tier true` for a paid Gemini key, add trusted public repositories with `dekide config set public-repos owner/repo`, or use a private provider.
 
 ## Replay inputs
 

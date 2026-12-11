@@ -1,7 +1,8 @@
 use crate::{
-    CompanionChoiceOptions, ContentBlock, DecisionClient, DecisionError, DecisionInput,
-    DecisionRequest, EvalCase, EvalOptions, Media, PolicyEvalOptions, Question, companion_choice,
-    evaluate_policy, load_jsonl_dataset, load_policy, load_policy_in, run_eval, scrub_secrets,
+    CompanionChoiceOptions, Config, ContentBlock, DecisionClient, DecisionError, DecisionInput,
+    DecisionRequest, EvalCase, EvalOptions, HttpTransport, Media, PolicyEvalOptions, Question,
+    companion_choice, evaluate_policy, load_jsonl_dataset, load_policy, load_policy_in, run_eval,
+    scrub_secrets,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
@@ -10,6 +11,7 @@ use std::{
     fs,
     io::{self, BufRead, Write},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 pub const JSONRPC_VERSION: &str = "2.0";
@@ -35,10 +37,15 @@ impl From<DecisionError> for ToolError {
 }
 
 /// Run the stdio JSON-RPC 2.0 MCP server until stdin reaches EOF.
+///
+/// Reloads fresh configuration and API keys from disk on each tool call while preserving
+/// any custom providers registered on `client.registry`.
 pub fn run_stdio(client: &DecisionClient) -> io::Result<()> {
     let stdin = io::stdin();
     let stdout = io::stdout();
-    serve_stdio(stdin.lock(), stdout.lock(), client)
+    serve_stdio_with_reloader(stdin.lock(), stdout.lock(), client, || {
+        Config::load().map(Some)
+    })
 }
 
 /// Serve JSON-RPC 2.0 MCP messages from `reader` and write one compact response per line to `writer`.
@@ -46,10 +53,25 @@ pub fn run_stdio(client: &DecisionClient) -> io::Result<()> {
 /// Accepts newline-delimited JSON-RPC 2.0 messages and gracefully accepts `Content-Length:` framed
 /// headers. Emits zero non-protocol bytes on `writer`.
 pub fn serve_stdio<R: BufRead, W: Write>(
+    reader: R,
+    writer: W,
+    client: &DecisionClient,
+) -> io::Result<()> {
+    serve_stdio_with_reloader(reader, writer, client, || Ok(None))
+}
+
+/// Serve JSON-RPC 2.0 MCP messages with an optional per-tool-call `Config` reloader.
+pub fn serve_stdio_with_reloader<R, W, F>(
     mut reader: R,
     mut writer: W,
     client: &DecisionClient,
-) -> io::Result<()> {
+    mut reload_config: F,
+) -> io::Result<()>
+where
+    R: BufRead,
+    W: Write,
+    F: FnMut() -> Result<Option<Config>, DecisionError>,
+{
     let mut line = String::new();
     loop {
         line.clear();
@@ -65,14 +87,16 @@ pub fn serve_stdio<R: BufRead, W: Write>(
         let response = if is_frame_header(trimmed) {
             match read_framed_payload(&mut reader, trimmed)? {
                 FramedRead::Eof => break,
-                FramedRead::Payload(payload) => handle_message(client, &payload),
+                FramedRead::Payload(payload) => {
+                    handle_message_with_reloader(client, &payload, &mut reload_config)
+                }
                 FramedRead::Error(msg) => {
                     let secrets = collect_known_secrets(client);
                     Some(rpc_error(Value::Null, ERR_PARSE, &msg, &secrets))
                 }
             }
         } else {
-            handle_message(client, trimmed)
+            handle_message_with_reloader(client, trimmed, &mut reload_config)
         };
 
         if let Some(resp) = response {
@@ -170,6 +194,17 @@ fn parse_content_length(line: &str) -> Option<usize> {
 
 /// Handle a single raw JSON-RPC 2.0 message string, returning `None` for notifications.
 pub fn handle_message(client: &DecisionClient, raw: &str) -> Option<Value> {
+    handle_message_with_reloader(client, raw, &mut || Ok(None))
+}
+
+fn handle_message_with_reloader<F>(
+    client: &DecisionClient,
+    raw: &str,
+    reload_config: &mut F,
+) -> Option<Value>
+where
+    F: FnMut() -> Result<Option<Config>, DecisionError>,
+{
     let secrets = collect_known_secrets(client);
     let parsed: Value = match serde_json::from_str(raw) {
         Ok(v) => v,
@@ -237,7 +272,46 @@ pub fn handle_message(client: &DecisionClient, raw: &str) -> Option<Value> {
         "initialize" => Some(rpc_ok(id, handle_initialize(params))),
         "ping" => Some(rpc_ok(id, json!({}))),
         "tools/list" => Some(rpc_ok(id, json!({ "tools": tool_definitions() }))),
-        "tools/call" => Some(handle_tools_call(client, id, params, &secrets)),
+        "tools/call" => {
+            let reloaded = match reload_config() {
+                Ok(Some(fresh_cfg)) => {
+                    let registry = client.registry.clone_with_endpoints(
+                        fresh_cfg.gemini_endpoint.as_deref(),
+                        fresh_cfg.typesafe_endpoint.as_deref(),
+                    );
+                    let http = HttpTransport::new(Duration::from_millis(fresh_cfg.timeout_ms));
+                    Some(DecisionClient {
+                        config: fresh_cfg,
+                        registry,
+                        http,
+                    })
+                }
+                Ok(None) => None,
+                Err(err) => {
+                    let secret_refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
+                    let scrubbed = scrub_secrets(&err.to_string(), &secret_refs);
+                    return Some(rpc_ok(
+                        id,
+                        json!({
+                            "content": [{ "type": "text", "text": scrubbed }],
+                            "isError": true
+                        }),
+                    ));
+                }
+            };
+            let active_client = reloaded.as_ref().unwrap_or(client);
+            let active_secrets = if reloaded.is_some() {
+                collect_known_secrets(active_client)
+            } else {
+                secrets
+            };
+            Some(handle_tools_call(
+                active_client,
+                id,
+                params,
+                &active_secrets,
+            ))
+        }
         other => Some(rpc_error(
             id,
             ERR_METHOD_NOT_FOUND,
