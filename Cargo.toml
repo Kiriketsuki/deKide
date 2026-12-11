@@ -11,6 +11,7 @@ base64 = "0.23"
 clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage", "error-context"] }
 httpdate = "1"
 regex-lite = "0.1"
+rpassword = "7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "3", default-features = false, features = ["rustls"] }

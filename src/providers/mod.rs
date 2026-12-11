@@ -75,6 +75,16 @@ impl ProviderRegistry {
             ],
         }
     }
+    /// Clone this registry with updated built-in endpoints while preserving custom providers.
+    pub fn clone_with_endpoints(&self, gemini: Option<&str>, typesafe: Option<&str>) -> Self {
+        let mut reg = Self::with_endpoints(gemini, typesafe);
+        for p in &self.providers {
+            if !matches!(p.name(), "gemini" | "typesafe") {
+                let _ = reg.register(Arc::clone(p));
+            }
+        }
+        reg
+    }
     pub fn register(&mut self, p: Arc<dyn DecisionProvider>) -> Result<(), DecisionError> {
         if p.name().is_empty()
             || !p

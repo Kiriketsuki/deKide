@@ -12,16 +12,25 @@
 
 ## Installation and Quick Start
 
-Install from this checkout with Rust 1.88 or later.
+Install from this checkout with Rust 1.88 or later. Run the guided setup wizard to store your default provider, API key, privacy tier, and hook defaults.
 
 ```sh
 cargo install --locked --path .
-dekide providers
-dekide policies
+dekide setup
+dekide config
 dekide doctor
 ```
 
-Set `GEMINI_API_KEY` or `TYPESAFE_API_KEY` in your environment. Then run a starter policy, a preset, or a custom JSON spec.
+You can also set keys or individual settings directly from the command line without editing files by hand.
+
+```sh
+dekide key set gemini
+dekide config set paid-tier true
+dekide config set public-repos owner/repo
+dekide config show
+```
+
+Then run a starter policy, a preset, or a custom JSON spec.
 
 ```sh
 dekide policy spec-compliance --input @diff.json
@@ -37,6 +46,9 @@ You can pass input with `--input` (text or `@path`), piped stdin, or the spec `i
 
 | Command | Purpose |
 | --- | --- |
+| `dekide setup` (`init`) | Guided wizard for default provider, API keys, privacy tier, and optional defaults. Supports `--non-interactive` flags. |
+| `dekide config [show\|set\|get\|unset\|path\|reset]` | View or update persistent non-secret settings in `<key_dir>/config.json`. Bare `dekide config` runs `show`. |
+| `dekide key [status\|set\|remove]` | Inspect, store (hidden input or `--stdin`), or remove per-provider API key files in `<key_dir>/<provider>.key`. |
 | `dekide decide --spec <FILE>` | Run a raw JSON decision spec against the selected provider. |
 | `dekide policy <NAME_OR_PATH>` | Evaluate input against a `*.dekide.json` policy bundle with the privacy guard. |
 | `dekide policies` | List embedded starter policies and local `./policies/*.dekide.json` files. |
@@ -55,11 +67,19 @@ You can pass input with `--input` (text or `@path`), piped stdin, or the spec `i
 | `gemini` | `gemini-decision-1` | `noul`, `choice`, `score` | Text, JSON as text, image, audio, video, PDF |
 | `typesafe` | `jev-latest` | `noul`, `choice`, `score`, `box` | Text, JSON state, inline PNG/JPEG |
 
-Google may use Gemini free-tier requests to improve its products. Use a paid-tier key (`DEKIDE_PAID_TIER=1`) or a private provider for private repositories. TypeSafe accepts `--long-context` for extended input. When TypeSafe returns a box with null confidence, `deKide` normalizes confidence to `0.0` and keeps the original null in `raw`.
+Google may use Gemini free-tier requests to improve its products. Use a paid-tier key (`dekide config set paid-tier true` or `DEKIDE_PAID_TIER=1`) or a private provider for private repositories. TypeSafe accepts `--long-context` for extended input. When TypeSafe returns a box with null confidence, `deKide` normalizes confidence to `0.0` and keeps the original null in `raw`.
 
-Copy `dekide.env.example` to `dekide.env` for non-secret settings. Process environment variables override file values. Supported settings include `DEKIDE_PROVIDER`, `DEKIDE_GEMINI_MODEL`, `DEKIDE_TYPESAFE_MODEL`, `DEKIDE_TIMEOUT_MS`, `DEKIDE_KEY_DIR`, `DEKIDE_GEMINI_ENDPOINT`, and `DEKIDE_TYPESAFE_ENDPOINT`.
+Settings follow a fixed precedence ladder from highest to lowest:
 
-Key resolution checks an explicit key first, then environment variables (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `TYPESAFE_API_KEY`), then `<key_dir>/<provider>.key`. The key directory defaults to `$XDG_CONFIG_HOME/dekide` or `~/.config/dekide`. Restrict key files to your own user account. In `auto` mode, the registry checks `gemini`, then `typesafe`, then custom providers.
+1. Explicit CLI flags or function options.
+2. Process environment variables (`DEKIDE_*`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `TYPESAFE_API_KEY`).
+3. Project-local `./dekide.env` (non-secret settings only).
+4. Persistent user settings in `<key_dir>/config.json` (managed with `dekide setup` and `dekide config`).
+5. Built-in defaults (`provider=auto`, `timeout-ms=15000`, `paid-tier=false`, `allow-private=false`, `hook-mode=shadow`, `hook-timeout-ms=2500`).
+
+Copy `dekide.env.example` to `dekide.env` for project-local overrides, or run `dekide config set <key> <value>` for user-wide defaults. `dekide config set` accepts kebab-case (`paid-tier`), snake_case (`paid_tier`), and `DEKIDE_*` names. API keys are never saved in `config.json` or `dekide.env`.
+
+Key resolution checks an explicit key first, then environment variables (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `TYPESAFE_API_KEY`), then `<key_dir>/<provider>.key`. The key directory defaults to `$XDG_CONFIG_HOME/dekide` or `~/.config/dekide`. Run `dekide key set <provider>` to write a `0600` key file on Unix without echoing the secret. In `auto` mode, the registry checks `gemini`, then `typesafe`, then custom providers.
 
 ## Empirical Calibration Summary
 

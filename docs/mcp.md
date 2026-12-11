@@ -18,10 +18,13 @@ Install `dekide` so it is on your `PATH`, or use the full path to the binary.
 
 ```sh
 cargo install --locked --path .
+dekide setup
 dekide doctor
 ```
 
-Provide API keys through your environment (`GEMINI_API_KEY` or `TYPESAFE_API_KEY`) or key files under `~/.config/dekide/`. Do not commit API keys into repository MCP config files.
+Configure API keys and persistent defaults with `dekide setup`, `dekide key set <provider>`, or `dekide config set <key> <value>`, or export `GEMINI_API_KEY` / `TYPESAFE_API_KEY` in your environment. Do not commit API keys into repository MCP config files.
+
+`dekide mcp` reloads `<key_dir>/config.json` and `<key_dir>/<provider>.key` on every tool call. Changes made with `dekide setup`, `dekide config set`, or `dekide key set` take effect right away without restarting your MCP client.
 
 ## Client Configurations
 
@@ -86,6 +89,6 @@ Add an entry to `mcp_config.json`:
 
 ## Privacy and Secret Safety
 
-- `dekide_policy` runs the fail-closed Gemini Free-Tier privacy guard by default. Set `allow_private: true`, configure `DEKIDE_PAID_TIER=1`, or select a non-free-tier provider when evaluating private repositories.
+- `dekide_policy` runs the fail-closed Gemini Free-Tier privacy guard by default. Set `allow_private: true`, run `dekide config set paid-tier true` (or set `DEKIDE_PAID_TIER=1`), or select a non-free-tier provider when evaluating private repositories.
 - `dekide_providers` reports `configured` and `keySource` only. It never returns API key values.
 - All MCP tool outputs and JSON-RPC error messages scrub configured API keys and common token patterns before writing to stdout.
