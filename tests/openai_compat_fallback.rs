@@ -154,7 +154,7 @@ fn loopback_openai_compat_never_sends_the_cloud_openai_key() {
 }
 
 #[test]
-fn override_key_stays_with_primary_and_key_file_reaches_no_auth_fallback() {
+fn override_key_stays_with_primary_and_key_file_reaches_no_auth_primary() {
     let dir = TempDir::new();
     let (fail_url, fail_worker) = mock(vec![(429, "", json!({"error":{"message":"quota"}}))]);
     let (ok_url, ok_worker) = mock(vec![(200, "", simple()), (200, "", simple())]);
