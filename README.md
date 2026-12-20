@@ -1,10 +1,10 @@
 # deKide
 
-`deKide` is a Rust library, CLI, stdio MCP server, and harness hook binary for calibrated decision models. It separates the Policy Decision Point (PDP) from the Policy Enforcement Point (PEP). You send one input and typed questions (`noul`, `choice`, `score`, `box`), and `deKide` returns calibrated probabilities, confidence values, selective verdicts (`accept`, `reject`, `abstain`), and token usage.
+`deKide` is a Rust library, CLI, stdio MCP server, and harness hook binary for typed decisions with hosted and local models. It separates the Policy Decision Point (PDP) from the Policy Enforcement Point (PEP). You send one input and typed questions (`noul`, `choice`, `score`, `box`), and `deKide` returns answers, calibration metadata, selective verdicts (`accept`, `reject`, `abstain`), and token usage.
 
 ## Architecture
 
-- **Core engine (`src/client.rs`, `src/providers/`)**: Calls Google `gemini-decision-1`, TypeSafe `jev-latest`, or custom Rust providers with bounded retries and automatic secret scrubbing.
+- **Core engine (`src/client.rs`, `src/providers/`)**: Calls Google `gemini-decision-1`, TypeSafe `jev-latest`, OpenAI-compatible endpoints, Gemini Flash-Lite, or custom Rust providers with bounded retries and automatic secret scrubbing.
 - **Declarative policies (`policies/*.dekide.json`)**: Bundles questions, privacy requirements, `weighted_noul` or single-question decision rules, and empirically tuned selective-prediction thresholds.
 - **Free-Tier privacy guard (`src/privacy.rs`)**: Fails closed on Gemini Free Tier unless GitHub confirms the repository is public (24-hour cache), `DEKIDE_PUBLIC_REPOS` allowlists it, or you pass an override (`DEKIDE_PAID_TIER=1`, `DEKIDE_ALLOW_PRIVATE=1`, or `--allow-private`).
 - **Calibration harness (`src/eval.rs`)**: Measures Brier score, binned ECE, precision/recall, risk-coverage sweeps (`0.50..0.95`), finite-sample split conformal quantiles, and `--perturb` flip rates.
@@ -58,6 +58,7 @@ You can pass input with `--input` (text or `@path`), piped stdin, or the spec `i
 | `dekide mcp` | Run the stdio JSON-RPC 2.0 MCP server. See [docs/mcp.md](docs/mcp.md). |
 | `dekide hook <KIND>` | Run `agent-route`, `skill-suggest`, or `diff-risk-gate` in `shadow` or `active` mode. See [hooks/README.md](hooks/README.md). |
 | `dekide doctor [--live]` | Inspect providers, key resolution, and optional live connectivity. |
+| `dekide provider [add\|list\|remove]` | Manage named endpoints. The bare command lists providers. |
 | `dekide providers` | List registered providers, primitives, modalities, privacy notes, and key status. |
 
 ## Providers and Configuration
@@ -66,6 +67,9 @@ You can pass input with `--input` (text or `@path`), piped stdin, or the spec `i
 | --- | --- | --- | --- |
 | `gemini` | `gemini-decision-1` | `noul`, `choice`, `score` | Text, JSON as text, image, audio, video, PDF |
 | `typesafe` | `jev-latest` | `noul`, `choice`, `score`, `box` | Text, JSON state, inline PNG/JPEG |
+| `ollama` | `qwen2.5:7b` | `noul`, `choice`, `score` | Text, JSON, images |
+| `openai_compat` | `gpt-4o-mini` | `noul`, `choice`, `score` | Text, JSON, images |
+| `gemini-flash-lite` | `gemini-2.5-flash-lite` | `noul`, `choice`, `score` | Text, JSON, images |
 
 Google may use Gemini free-tier requests to improve its products. Use a paid-tier key (`dekide config set paid-tier true` or `DEKIDE_PAID_TIER=1`) or a private provider for private repositories. TypeSafe accepts `--long-context` for extended input. When TypeSafe returns a box with null confidence, `deKide` normalizes confidence to `0.0` and keeps the original null in `raw`.
 
@@ -79,7 +83,33 @@ Settings follow a fixed precedence ladder from highest to lowest:
 
 Copy `dekide.env.example` to `dekide.env` for project-local overrides, or run `dekide config set <key> <value>` for user-wide defaults. `dekide config set` accepts kebab-case (`paid-tier`), snake_case (`paid_tier`), and `DEKIDE_*` names. API keys are never saved in `config.json` or `dekide.env`.
 
-Key resolution checks an explicit key first, then environment variables (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `TYPESAFE_API_KEY`), then `<key_dir>/<provider>.key`. The key directory defaults to `$XDG_CONFIG_HOME/dekide` or `~/.config/dekide`. Run `dekide key set <provider>` to write a `0600` key file on Unix without echoing the secret. In `auto` mode, the registry checks `gemini`, then `typesafe`, then custom providers.
+Key resolution checks an explicit key first, then environment variables (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `TYPESAFE_API_KEY`), then `<key_dir>/<provider>.key`. The key directory defaults to `$XDG_CONFIG_HOME/dekide` or `~/.config/dekide`. Run `dekide key set <provider>` to write a `0600` key file on Unix without echoing the secret. In `auto` mode, deKide checks providers with keys first, starting with Gemini and TypeSafe. Without a key, it selects Ollama.
+
+### Local models and fallback
+
+With Ollama running and `qwen2.5:7b` installed, try a local decision.
+
+```sh
+dekide doctor --live --provider ollama
+dekide preset route-skill --provider ollama --input "Review the patch"
+```
+
+Both `ollama` and `openai_compat` default to `http://localhost:11434/v1`. Set `openai-compat-endpoint` and `openai-compat-model` for LM Studio, llama.cpp, vLLM or OpenRouter. For a remote endpoint, use `DEKIDE_OPENAI_COMPAT_API_KEY`, `OPENAI_API_KEY` or `dekide key set openai_compat`. Loopback endpoints need no key. Image support depends on the model.
+
+To keep several endpoints, give each one a name. Replace `local-model` with the ID your server advertises.
+
+```sh
+dekide provider add studio --endpoint http://localhost:1234/v1 --model local-model --no-auth
+dekide provider list
+dekide config set provider gemini
+dekide config set fallback-providers ollama,studio
+```
+
+Use `--api-key-env VAR` to name a process variable for an authenticated provider. Keep credentials out of URLs. Use `--free-tier` for a service that needs the repository privacy guard. The default wire format is `openai-compat`. Use `--kind gemini-generative` for Gemini GenerateContent. Remove a definition with `dekide provider remove studio`, which also prunes it from saved `fallback_providers`.
+
+Fallback is off by default. The client tries each configured name once in order. It skips missing keys and switches immediately on connection, quota or server failures. Only the last candidate uses normal HTTP retries. Policies and hooks check privacy before each provider call. The Gemini Free Tier guard also applies to Flash-Lite, even at a loopback address. A blocked request can continue to a local model. Raw decisions, routes and evaluations use the endpoints you select directly.
+
+The response identifies `provider_used` and includes `fallback_reason` after a switch. Check `calibration` before acting on confidence. Set `"require_calibrated": true` in a policy to make it abstain on uncalibrated answers. See [calibration levels](docs/calibration.md#response-calibration).
 
 ## Empirical Calibration Summary
 

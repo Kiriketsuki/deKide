@@ -308,6 +308,9 @@ fn perturb_request_shuffles_choice_wire_order_remaps_answers_and_injects_adversa
     probs.insert(third_perturbed_key.clone(), 0.10);
     let perturbed_res = DecisionResponse {
         provider: "gemini".into(),
+        provider_used: "gemini".into(),
+        fallback_reason: None,
+        calibration: Default::default(),
         model: "gemini-decision-1".into(),
         latency_ms: 12,
         answers: [(
@@ -416,6 +419,9 @@ fn weighted_noul_inverts_negative_weights_and_applies_selective_prediction() {
     // quality=0.90 (+0.6), risk=0.10 (-0.4 -> inverted 0.90) => combined prob = 0.90 -> Accept
     let res_accept = DecisionResponse {
         provider: "gemini".into(),
+        provider_used: "gemini".into(),
+        fallback_reason: None,
+        calibration: Default::default(),
         model: "gemini-decision-1".into(),
         latency_ms: 5,
         answers: [
@@ -692,6 +698,9 @@ fn choice_and_score_policies_and_perturbation_choice_flip_detection() {
     .unwrap();
     let score_res = DecisionResponse {
         provider: "gemini".into(),
+        provider_used: "gemini".into(),
+        fallback_reason: None,
+        calibration: Default::default(),
         model: "gemini-decision-1".into(),
         latency_ms: 8,
         answers: [(

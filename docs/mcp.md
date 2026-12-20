@@ -26,6 +26,22 @@ Configure API keys and persistent defaults with `dekide setup`, `dekide key set 
 
 `dekide mcp` reloads `<key_dir>/config.json` and `<key_dir>/<provider>.key` on every tool call. Changes made with `dekide setup`, `dekide config set`, or `dekide key set` take effect right away without restarting your MCP client.
 
+## Provider selection and fallback
+
+Call `dekide_providers` to see saved endpoints and built-in providers. Each row includes `endpoint`, `requiresAuth` and `isLocal`. The last field identifies a loopback address. It does not disable Gemini Free Tier checks.
+
+Set `dekide config set fallback-providers ollama,typesafe` to try those providers after the primary. The server retains provider cooldowns across configuration reloads. A transient failure starts a 30-second cooldown. Each repeated failure doubles the delay up to four times the base or 300 seconds, whichever is shorter. Set `circuit-breaker-cooldown-ms` to change the base. A successful call resets the delay.
+
+Decision and route results include `provider_used`, `calibration` and an optional `fallback_reason`. A reason of `circuit_open` means the server skipped that provider without an HTTP call. Policy results include these fields under `response`.
+
+For a route that needs calibrated answers, send these tool arguments.
+
+```json
+{"input":"Review this patch","provider":"ollama","require_calibrated":true}
+```
+
+If an uncalibrated route would return `act`, the tool returns `suggest`. Read `top_candidate` for the proposed route. The `choice` field contains the configured fallback.
+
 ## Client Configurations
 
 ### T3 Code
@@ -90,5 +106,5 @@ Add an entry to `mcp_config.json`:
 ## Privacy and Secret Safety
 
 - `dekide_policy` runs the fail-closed Gemini Free-Tier privacy guard by default. Set `allow_private: true`, run `dekide config set paid-tier true` (or set `DEKIDE_PAID_TIER=1`), or select a non-free-tier provider when evaluating private repositories.
-- `dekide_providers` reports `configured` and `keySource` only. It never returns API key values.
+- `dekide_providers` reports key status in `configured` and `keySource`. It never returns API key values.
 - All MCP tool outputs and JSON-RPC error messages scrub configured API keys and common token patterns before writing to stdout.

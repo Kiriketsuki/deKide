@@ -1,4 +1,5 @@
 pub mod gemini;
+pub mod openai_compat;
 pub mod typesafe;
 
 use crate::{
@@ -6,6 +7,7 @@ use crate::{
     DecisionResponse, HttpTransport, Question, Usage,
 };
 pub use gemini::Gemini;
+pub use openai_compat::{CompatKind, OpenAiCompatProvider};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc, time::Instant};
 pub use typesafe::TypeSafe;
@@ -29,6 +31,9 @@ pub trait DecisionProvider: Send + Sync {
     fn default_model(&self) -> &str;
     fn env_vars(&self) -> &[&str] {
         &[]
+    }
+    fn env_var_names(&self) -> Vec<String> {
+        self.env_vars().iter().map(|s| s.to_string()).collect()
     }
     fn primitives(&self) -> &[&str] {
         &[]
@@ -68,12 +73,44 @@ impl ProviderRegistry {
         Self::default()
     }
     pub(crate) fn with_endpoints(gemini: Option<&str>, typesafe: Option<&str>) -> Self {
-        Self {
+        Self::build(gemini, typesafe, None)
+    }
+    fn build(gemini: Option<&str>, typesafe: Option<&str>, config: Option<&Config>) -> Self {
+        // The order of native providers is part of the CLI and MCP interface.
+        let mut registry = Self {
             providers: vec![
                 Arc::new(Gemini::new(gemini.unwrap_or(gemini::ENDPOINT))),
                 Arc::new(TypeSafe::new(typesafe.unwrap_or(typesafe::ENDPOINT))),
             ],
+        };
+        for provider in OpenAiCompatProvider::builtins(config) {
+            registry.providers.push(Arc::new(provider));
         }
+        if let Some(cfg) = config {
+            for (name, def) in &cfg.providers {
+                if registry.get(name).is_none() {
+                    let _ =
+                        registry.register(Arc::new(OpenAiCompatProvider::new(name, def.clone())));
+                }
+            }
+        }
+        registry
+    }
+    pub(crate) fn from_config(cfg: &Config) -> Self {
+        Self::build(
+            cfg.gemini_endpoint.as_deref(),
+            cfg.typesafe_endpoint.as_deref(),
+            Some(cfg),
+        )
+    }
+    pub(crate) fn reload(&self, old: &Config, fresh: &Config) -> Self {
+        let mut reg = Self::from_config(fresh);
+        for p in &self.providers {
+            if !old.providers.contains_key(p.name()) && reg.get(p.name()).is_none() {
+                let _ = reg.register(Arc::clone(p));
+            }
+        }
+        reg
     }
     /// Clone this registry with updated built-in endpoints while preserving custom providers.
     pub fn clone_with_endpoints(&self, gemini: Option<&str>, typesafe: Option<&str>) -> Self {
@@ -127,9 +164,12 @@ impl ProviderRegistry {
             });
         }
         for p in self.list() {
-            if !p.requires_auth() || config.resolve_api_key(p, api_key)?.is_some() {
+            if config.resolve_api_key(p, api_key)?.is_some() {
                 return Ok(p);
             }
+        }
+        if let Some(p) = self.list().find(|p| !p.requires_auth()) {
+            return Ok(p);
         }
         Err(DecisionError::Invalid(
             "No configured decision provider. Run dekide doctor to check keys.".into(),
@@ -276,6 +316,9 @@ fn normalize(
     }
     Ok(DecisionResponse {
         provider: provider.into(),
+        provider_used: provider.into(),
+        fallback_reason: None,
+        calibration: crate::Calibration::Native,
         model: raw["model"].as_str().unwrap_or(call.model).into(),
         latency_ms: start.elapsed().as_millis() as u64,
         usage,

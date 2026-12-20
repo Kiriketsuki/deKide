@@ -76,15 +76,78 @@ struct RepoVisibilityCacheEntry {
     checked_at: u64,
 }
 
+/// Only a literal loopback host qualifies. Never infer locality from a DNS lookup.
+pub fn is_loopback_url(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
+        || url.contains('\\')
+        || url.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority == "::1" {
+        return true;
+    }
+    if authority.contains('@') {
+        return false;
+    }
+    let Ok(a) = authority.parse::<ureq::http::uri::Authority>() else {
+        return false;
+    };
+    let host = a.host();
+    let suffix = &authority[host.len()..];
+    if !suffix.is_empty() && (a.port_u16().is_none() || !suffix.starts_with(':')) {
+        return false;
+    }
+    if let Some(ip) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        return ip
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    }
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+pub fn check_privacy_for_provider(
+    ctx: &PrivacyCheckContext,
+    provider: &dyn crate::DecisionProvider,
+) -> PrivacyDecision {
+    if provider.has_free_tier() || guarded(provider.name()) || guarded(&ctx.provider) {
+        // Apply the same fail-closed rules to custom free-tier providers.
+        return check_guarded(ctx);
+    }
+    if is_loopback_url(provider.endpoint()) {
+        return PrivacyDecision::Allow {
+            reason: "Local loopback endpoint".into(),
+        };
+    }
+    check_privacy(ctx)
+}
+
+fn guarded(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "gemini" | "gemini-flash-lite" | "gemini_flash_lite"
+    )
+}
+
 /// Fail-closed Free-Tier privacy guard.
 pub fn check_privacy(ctx: &PrivacyCheckContext) -> PrivacyDecision {
     let provider = ctx.provider.trim().to_ascii_lowercase();
-    if provider != "gemini" {
+    if !guarded(&provider) {
         return PrivacyDecision::Allow {
             reason: format!("provider '{provider}' is not subject to Gemini Free-Tier guard"),
         };
     }
 
+    check_guarded(ctx)
+}
+fn check_guarded(ctx: &PrivacyCheckContext) -> PrivacyDecision {
     if env_truthy(&ctx.env, "DEKIDE_PAID_TIER") {
         return PrivacyDecision::Allow {
             reason: "DEKIDE_PAID_TIER is enabled".into(),

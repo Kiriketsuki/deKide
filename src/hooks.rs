@@ -1,8 +1,8 @@
 use crate::{
     Answer, CompanionChoiceOptions, Config, DecisionClient, DecisionError, DecisionInput,
     DecisionRequest, DecisionResponse, HttpTransport, NoulCriteria, PolicySpec, PolicyVerdict,
-    PrivacyCheckContext, PrivacyDecision, PrivacyMode, Question, check_privacy, companion_choice,
-    evaluate_policy_answers, load_policy, load_policy_in, scrub_secrets,
+    PrivacyCheckContext, PrivacyDecision, PrivacyMode, Question, check_privacy_for_provider,
+    companion_choice, evaluate_policy_answers, load_policy, load_policy_in, scrub_secrets,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -135,6 +135,10 @@ pub struct HookEvent {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HookLogEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calibration: Option<crate::Calibration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_reason: Option<String>,
     pub timestamp_ms: u64,
     pub hook: String,
     pub event: String,
@@ -329,44 +333,36 @@ pub fn run_hook(raw_stdin: &str, opts: &HookOptions) -> HookOutcome {
         .unwrap_or(&client.config.provider)
         .to_owned();
 
-    let (provider_name, known_secret_val) =
-        match client
-            .registry
-            .resolve(&requested_provider, &client.config, None)
-        {
-            Ok(provider) => {
-                let name = provider.name().to_owned();
-                let secret = client
-                    .config
-                    .resolve_api_key(provider, None)
-                    .ok()
-                    .flatten()
-                    .map(|k| k.expose().to_owned());
-                (name, secret)
-            }
-            Err(err) => {
-                let preview_src = initial_preview_source(&event, opts.kind);
-                let entry = build_log_entry(
-                    opts,
-                    &event,
-                    "error",
-                    Value::Null,
-                    &preview_src,
-                    None,
-                    None,
-                    Some(json!({ "error": err.to_string() })),
-                    started,
-                    &[],
-                );
-                append_log_entry(log_path.as_deref(), &entry, &[]);
-                return HookOutcome {
-                    stdout: None,
-                    log_entry: Some(entry),
-                };
-            }
-        };
+    let primary = match client
+        .registry
+        .resolve(&requested_provider, &client.config, None)
+    {
+        Ok(provider) => provider,
+        Err(err) => {
+            let preview_src = initial_preview_source(&event, opts.kind);
+            let entry = build_log_entry(
+                opts,
+                &event,
+                "error",
+                Value::Null,
+                &preview_src,
+                None,
+                None,
+                Some(json!({ "error": err.to_string() })),
+                started,
+                &[],
+            );
+            append_log_entry(log_path.as_deref(), &entry, &[]);
+            return HookOutcome {
+                stdout: None,
+                log_entry: Some(entry),
+            };
+        }
+    };
 
-    let known_secrets: Vec<&str> = known_secret_val.as_deref().into_iter().collect();
+    let provider_name = primary.name().to_owned();
+    let secrets = client.known_secrets();
+    let known_secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
 
     // Resolve effective target directory (respecting `git -C <dir>` for diff-risk-gate)
     // so privacy checks always guard the repository whose content will be evaluated.
@@ -402,7 +398,7 @@ pub fn run_hook(raw_stdin: &str, opts: &HookOptions) -> HookOutcome {
         };
     }
 
-    let privacy_ctx = PrivacyCheckContext {
+    let mut privacy_ctx = PrivacyCheckContext {
         cwd: target_cwd.clone(),
         provider: provider_name.clone(),
         policy_privacy: PrivacyMode::PublicOnly,
@@ -412,10 +408,12 @@ pub fn run_hook(raw_stdin: &str, opts: &HookOptions) -> HookOutcome {
         github_api_base: None,
         timeout: privacy_remaining.min(Duration::from_millis(MAX_PRIVACY_TIMEOUT_MS)),
     };
-    let privacy_decision = check_privacy(&privacy_ctx);
-    let privacy_json = serde_json::to_value(&privacy_decision).unwrap_or(Value::Null);
+    let privacy_decision = check_privacy_for_provider(&privacy_ctx, primary);
+    let mut privacy_json = serde_json::to_value(&privacy_decision).unwrap_or(Value::Null);
 
-    if matches!(privacy_decision, PrivacyDecision::Block { .. }) {
+    if matches!(privacy_decision, PrivacyDecision::Block { .. })
+        && client.config.fallback_providers.is_empty()
+    {
         let preview_src = initial_preview_source(&event, opts.kind);
         let entry = build_log_entry(
             opts,
@@ -550,6 +548,7 @@ pub fn run_hook(raw_stdin: &str, opts: &HookOptions) -> HookOutcome {
 
     let mut http = HttpTransport::new(remaining);
     http.max_retries = 0;
+    http.deadline = Some(started + budget);
     client.http = http;
 
     let req = DecisionRequest {
@@ -560,12 +559,26 @@ pub fn run_hook(raw_stdin: &str, opts: &HookOptions) -> HookOutcome {
         long_context: false,
     };
 
-    let response = match client.decide(&req) {
+    let response = match client.decide_guarded(&req, None, |p| {
+        privacy_ctx.timeout = privacy_ctx
+            .timeout
+            .min(budget.saturating_sub(started.elapsed()));
+        privacy_ctx.provider = p.name().to_owned();
+        let decision = if p.name() == provider_name {
+            privacy_decision.clone()
+        } else {
+            check_privacy_for_provider(&privacy_ctx, p)
+        };
+        privacy_json = json!(decision);
+        Some(decision)
+    }) {
         Ok(res) => res,
         Err(err) => {
             let err_text = err.to_string();
             let err_lower = err_text.to_ascii_lowercase();
-            let status = if err_lower.contains("timeout")
+            let status = if err_lower.contains("privacy guard blocked") {
+                "privacy_blocked"
+            } else if err_lower.contains("timeout")
                 || err_lower.contains("timed out")
                 || started.elapsed() >= budget
             {
@@ -593,7 +606,10 @@ pub fn run_hook(raw_stdin: &str, opts: &HookOptions) -> HookOutcome {
         }
     };
 
-    let evaluated = match evaluate_hook_response(opts.kind, &spec, response) {
+    let provider_name = response.provider_used.clone();
+    let calibration = response.calibration;
+    let fallback_reason = response.fallback_reason.clone();
+    let mut evaluated = match evaluate_hook_response(opts.kind, &spec, response) {
         Ok(eval) => eval,
         Err(err) => {
             let entry = build_log_entry(
@@ -616,7 +632,11 @@ pub fn run_hook(raw_stdin: &str, opts: &HookOptions) -> HookOutcome {
         }
     };
 
-    let entry = build_log_entry(
+    if spec.require_calibrated && !calibration.is_calibrated() {
+        evaluated.verdict = "abstain".into();
+        evaluated.decision["action"] = json!("suggest");
+    }
+    let mut entry = build_log_entry(
         opts,
         &event,
         "ok",
@@ -628,6 +648,8 @@ pub fn run_hook(raw_stdin: &str, opts: &HookOptions) -> HookOutcome {
         started,
         &known_secrets,
     );
+    entry.calibration = Some(calibration);
+    entry.fallback_reason = fallback_reason;
     append_log_entry(log_path.as_deref(), &entry, &known_secrets);
 
     let stdout = if opts.mode == HookMode::Active && evaluated.verdict != "abstain" {
@@ -716,6 +738,7 @@ fn skill_suggest_spec() -> PolicySpec {
     );
 
     PolicySpec {
+        require_calibrated: false,
         name: "skill-suggest".into(),
         version: "1".into(),
         description: "Suggest a matching workflow or skill category from a developer prompt."
@@ -907,6 +930,8 @@ fn build_log_entry(
         crate::config::scrub_json(dec, known_secrets);
     }
     HookLogEntry {
+        calibration: None,
+        fallback_reason: None,
         timestamp_ms: unix_now_ms(),
         hook: opts.kind.as_str().to_owned(),
         event: scrub_secrets(&event.event_name, known_secrets),

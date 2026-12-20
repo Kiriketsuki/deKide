@@ -91,7 +91,7 @@ where
                     handle_message_with_reloader(client, &payload, &mut reload_config)
                 }
                 FramedRead::Error(msg) => {
-                    let secrets = collect_known_secrets(client);
+                    let secrets = client.known_secrets();
                     Some(rpc_error(Value::Null, ERR_PARSE, &msg, &secrets))
                 }
             }
@@ -205,7 +205,7 @@ fn handle_message_with_reloader<F>(
 where
     F: FnMut() -> Result<Option<Config>, DecisionError>,
 {
-    let secrets = collect_known_secrets(client);
+    let secrets = client.known_secrets();
     let parsed: Value = match serde_json::from_str(raw) {
         Ok(v) => v,
         Err(e) => {
@@ -275,12 +275,10 @@ where
         "tools/call" => {
             let reloaded = match reload_config() {
                 Ok(Some(fresh_cfg)) => {
-                    let registry = client.registry.clone_with_endpoints(
-                        fresh_cfg.gemini_endpoint.as_deref(),
-                        fresh_cfg.typesafe_endpoint.as_deref(),
-                    );
+                    let registry = client.registry.reload(&client.config, &fresh_cfg);
                     let http = HttpTransport::new(Duration::from_millis(fresh_cfg.timeout_ms));
                     Some(DecisionClient {
+                        circuit_breaker: std::sync::Arc::clone(&client.circuit_breaker),
                         config: fresh_cfg,
                         registry,
                         http,
@@ -301,7 +299,7 @@ where
             };
             let active_client = reloaded.as_ref().unwrap_or(client);
             let active_secrets = if reloaded.is_some() {
-                collect_known_secrets(active_client)
+                active_client.known_secrets()
             } else {
                 secrets
             };
@@ -388,7 +386,7 @@ fn handle_tools_call(
         "dekide_policy" => call_policy(client, args),
         "dekide_route" => call_route(client, args),
         "dekide_eval" => call_eval(client, args),
-        "dekide_providers" => call_providers(client, args),
+        "dekide_providers" => client.provider_report().map_err(ToolError::from),
         other => Err(ToolError::InvalidParams(format!("Unknown tool: {other}"))),
     };
 
@@ -516,6 +514,7 @@ pub fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "input": input_schema,
+                    "require_calibrated":{"type":"boolean","default":false},
                     "scope_threshold": {
                         "type": "number",
                         "description": "Minimum needs_specialist probability to stay in scope (default 0.6)."
@@ -710,6 +709,7 @@ fn call_route(client: &DecisionClient, args: &Map<String, Value>) -> Result<Valu
         .ok_or_else(|| ToolError::InvalidParams("Missing required argument 'input'".into()))?;
     let input = parse_decision_input(input_val)?;
 
+    let require_calibrated = opt_bool(args, "require_calibrated", false)?;
     let scope_threshold = opt_prob(args, "scope_threshold", 0.6)?;
     let choice_threshold = opt_prob(args, "choice_threshold", 0.7)?;
     let fallback = opt_str(args, "fallback")?.unwrap_or_else(|| "escalate".into());
@@ -738,9 +738,17 @@ fn call_route(client: &DecisionClient, args: &Map<String, Value>) -> Result<Valu
         choice_threshold,
         fallback,
     };
-    let decision = companion_choice(scope_answer, route_answer, &opts)?;
-
-    Ok(json!({
+    let mut decision = companion_choice(scope_answer, route_answer, &opts)?;
+    if (require_calibrated || spec.require_calibrated)
+        && !res.calibration.is_calibrated()
+        && decision.action == "act"
+    {
+        decision.action = "suggest";
+        decision.top_candidate = Some(std::mem::replace(&mut decision.choice, opts.fallback));
+    }
+    let mut result = json!({
+        "calibration":res.calibration,
+        "provider_used":res.provider_used,
         "action": decision.action,
         "choice": decision.choice,
         "top_candidate": decision.top_candidate,
@@ -751,7 +759,11 @@ fn call_route(client: &DecisionClient, args: &Map<String, Value>) -> Result<Valu
         "latency_ms": res.latency_ms,
         "usage": res.usage,
         "answers": res.answers
-    }))
+    });
+    if let Some(reason) = res.fallback_reason {
+        result["fallback_reason"] = json!(reason);
+    }
+    Ok(result)
 }
 
 fn call_eval(client: &DecisionClient, args: &Map<String, Value>) -> Result<Value, ToolError> {
@@ -818,28 +830,6 @@ fn call_eval(client: &DecisionClient, args: &Map<String, Value>) -> Result<Value
     };
     let report = run_eval(client, &spec, &cases, &opts)?;
     serde_json::to_value(report).map_err(|e| ToolError::Execution(e.to_string()))
-}
-
-fn call_providers(client: &DecisionClient, _args: &Map<String, Value>) -> Result<Value, ToolError> {
-    let mut rows = Vec::new();
-    for p in client.registry.list() {
-        let key = client.config.resolve_api_key(p, None)?;
-        rows.push(json!({
-            "name": p.name(),
-            "displayName": p.display_name(),
-            "defaultModel": p.default_model(),
-            "primitives": p.primitives(),
-            "modalities": p.modalities(),
-            "hasFreeTier": p.has_free_tier(),
-            "privacyNote": p.free_tier_privacy_warning(),
-            "configured": key.is_some() || !p.requires_auth(),
-            "keySource": key.map(|k| k.source).unwrap_or_else(|| "missing".into())
-        }));
-    }
-    Ok(json!({
-        "defaultProvider": client.config.provider,
-        "providers": rows
-    }))
 }
 
 fn parse_decision_input(value: &Value) -> Result<DecisionInput, ToolError> {
@@ -972,19 +962,6 @@ fn read_image_block(path: &Path) -> Result<ContentBlock, ToolError> {
         data: Some(STANDARD.encode(bytes)),
         url: None,
     }))
-}
-
-fn collect_known_secrets(client: &DecisionClient) -> Vec<String> {
-    let mut secrets = Vec::new();
-    for p in client.registry.list() {
-        if let Ok(Some(key)) = client.config.resolve_api_key(p, None) {
-            let val = key.expose();
-            if !val.is_empty() {
-                secrets.push(val.to_owned());
-            }
-        }
-    }
-    secrets
 }
 
 fn rpc_ok(id: Value, result: Value) -> Value {

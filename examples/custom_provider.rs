@@ -38,6 +38,9 @@ impl DecisionProvider for Local {
         }
         Ok(DecisionResponse {
             provider: self.name().into(),
+            provider_used: self.name().into(),
+            fallback_reason: None,
+            calibration: Default::default(),
             model: call.model.into(),
             latency_ms: 0,
             answers,

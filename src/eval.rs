@@ -129,6 +129,12 @@ impl Default for EvalOptions {
 /// Per-case result recorded in [`EvalReport`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CaseResult {
+    #[serde(default)]
+    pub calibration: crate::Calibration,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_used: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_reason: Option<String>,
     pub id: String,
     pub probability: f64,
     pub confidence: f64,
@@ -150,6 +156,10 @@ pub struct CaseResult {
 /// Aggregate empirical calibration and perturbation evaluation report.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EvalReport {
+    #[serde(default)]
+    pub calibration: crate::Calibration,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub calibration_counts: BTreeMap<String, usize>,
     pub policy: String,
     pub total_cases: usize,
     pub brier_score: f64,
@@ -887,7 +897,9 @@ pub fn eval_score_and_verdict(
         }
     };
 
-    let verdict = if confidence < spec.thresholds.abstain_below {
+    let verdict = if (spec.require_calibrated && !res.calibration.is_calibrated())
+        || confidence < spec.thresholds.abstain_below
+    {
         PolicyVerdict::Abstain
     } else if prob >= spec.thresholds.accept {
         PolicyVerdict::Accept
@@ -1031,6 +1043,9 @@ pub fn run_eval(
         };
 
         case_results.push(CaseResult {
+            calibration: res.calibration,
+            provider_used: Some(res.provider_used),
+            fallback_reason: res.fallback_reason,
             id: case.id.clone(),
             probability: prob,
             confidence,
@@ -1080,7 +1095,19 @@ pub fn run_eval(
         }
     });
 
+    let mut calibration_counts = BTreeMap::new();
+    for case in &case_results {
+        *calibration_counts
+            .entry(case.calibration.as_str().to_owned())
+            .or_default() += 1;
+    }
     Ok(EvalReport {
+        calibration: case_results
+            .iter()
+            .map(|c| c.calibration)
+            .max()
+            .unwrap_or_default(),
+        calibration_counts,
         policy: spec.name.clone(),
         total_cases,
         brier_score: brier,
