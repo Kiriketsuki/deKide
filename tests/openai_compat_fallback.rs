@@ -55,10 +55,11 @@ fn chat_schema_downgrade_and_flexible_answers() {
     let (url, worker) = mock(vec![
         (400, "", json!({})),
         (422, "", json!({})),
+        (400, "", json!({})),
         (200, "", reply),
     ]);
-    let c = client(&dir, &[("DEKIDE_OLLAMA_ENDPOINT", &url)]);
-    let res = c.decide(&request("ollama")).unwrap();
+    let c = client(&dir, &[("DEKIDE_LLAMA_CPP_ENDPOINT", &url)]);
+    let res = c.decide(&request("llama_cpp")).unwrap();
     assert_eq!(res.calibration, Calibration::Uncalibrated);
     assert!(matches!(res.answers["ok"], Answer::Noul { noul: 1.0, .. }));
     assert!(matches!(&res.answers["team"],Answer::Choice{choice,..} if choice=="red"));
@@ -69,7 +70,7 @@ fn chat_schema_downgrade_and_flexible_answers() {
     let first = &seen[0];
     assert!(first.line.starts_with("POST /decide/chat/completions "));
     assert!(!first.headers.contains_key("authorization"));
-    assert_eq!(first.body["model"], "qwen2.5:7b");
+    assert_eq!(first.body["model"], "local");
     assert_eq!(
         first.body["messages"][1]["content"][0]["image_url"]["url"],
         "data:image/png;base64,YQ=="
@@ -80,9 +81,72 @@ fn chat_schema_downgrade_and_flexible_answers() {
     );
     assert_eq!(first.body["response_format"]["json_schema"]["strict"], true);
     assert_eq!(first.body["top_logprobs"], 5);
+    assert_eq!(first.body["stream"], false);
+    // Stage 1 downgrades only the schema and keeps the logprobs request.
     assert_eq!(seen[1].body["response_format"]["type"], "json_object");
-    assert!(seen[1].body.get("logprobs").is_none());
-    assert!(seen[2].body.get("response_format").is_none());
+    assert_eq!(seen[1].body["logprobs"], true);
+    assert_eq!(seen[1].body["top_logprobs"], 5);
+    // Stage 2 strips the logprobs and keeps json_object.
+    assert_eq!(seen[2].body["response_format"]["type"], "json_object");
+    assert!(seen[2].body.get("logprobs").is_none());
+    assert!(seen[2].body.get("top_logprobs").is_none());
+    // Stage 3 removes response_format.
+    assert!(seen[3].body.get("response_format").is_none());
+    assert!(seen.iter().all(|r| r.body["stream"] == false));
+}
+
+#[test]
+fn schema_rejection_keeps_logprobs_calibration() {
+    let dir = TempDir::new();
+    let (url, worker) = mock(vec![(400, "", json!({})), (200, "", measured(false))]);
+    let c = client(&dir, &[("DEKIDE_LLAMA_CPP_ENDPOINT", &url)]);
+    let res = c.decide(&request("llama_cpp")).unwrap();
+    assert_eq!(res.calibration, Calibration::Logprobs);
+    let seen = worker.join().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[1].body["response_format"]["type"], "json_object");
+    assert_eq!(seen[1].body["logprobs"], true);
+}
+
+#[test]
+fn llama_cpp_defaults_and_optional_key_reach_no_auth_loopback() {
+    let dir = TempDir::new();
+    let c = client(&dir, &[]);
+    let p = c.registry.get("llama_cpp").unwrap();
+    assert_eq!(p.display_name(), "llama.cpp");
+    assert_eq!(p.endpoint(), "http://127.0.0.1:9931/v1");
+    assert_eq!(p.default_model(), "local");
+    assert!(!p.requires_auth());
+    assert!(c.registry.get("ollama").is_none());
+
+    // No key configured: the request goes out without an Authorization header.
+    let (url, worker) = mock(vec![(200, "", simple())]);
+    let c = client(&dir, &[("DEKIDE_LLAMA_CPP_ENDPOINT", &url)]);
+    let mut req = request("llama_cpp");
+    req.questions = policy().questions;
+    c.decide(&req).unwrap();
+    assert!(
+        !worker.join().unwrap()[0]
+            .headers
+            .contains_key("authorization")
+    );
+
+    // Each optional key source reaches llama-server started with --api-key.
+    for var in ["DEKIDE_LLAMA_CPP_API_KEY", "LLAMA_API_KEY"] {
+        let (url, worker) = mock(vec![(200, "", simple())]);
+        let c = client(
+            &dir,
+            &[("DEKIDE_LLAMA_CPP_ENDPOINT", &url), (var, "local-secret")],
+        );
+        let res = c.decide(&req).unwrap();
+        assert_eq!(res.provider_used, "llama_cpp");
+        let seen = worker.join().unwrap();
+        assert_eq!(
+            seen[0].headers.get("authorization").map(String::as_str),
+            Some("Bearer local-secret"),
+            "{var}"
+        );
+    }
 }
 
 fn measured(gemini: bool) -> Value {
@@ -228,7 +292,7 @@ fn free_tier_never_uses_loopback_bypass() {
                 ("DEKIDE_GEMINI_ENDPOINT", &endpoint),
                 ("DEKIDE_GEMINI_FLASH_LITE_ENDPOINT", &endpoint),
                 ("GEMINI_API_KEY", "never-send"),
-                ("DEKIDE_OLLAMA_ENDPOINT", &url),
+                ("DEKIDE_LLAMA_CPP_ENDPOINT", &url),
             ],
         );
         let opts = PolicyEvalOptions {
@@ -245,9 +309,9 @@ fn free_tier_never_uses_loopback_bypass() {
                 .to_string()
                 .contains("Privacy guard blocked")
         );
-        c.config.fallback_providers = vec![name.into(), "ollama".into()];
+        c.config.fallback_providers = vec![name.into(), "llama_cpp".into()];
         let result = run(&c).unwrap();
-        assert_eq!(result.response.provider_used, "ollama");
+        assert_eq!(result.response.provider_used, "llama_cpp");
         assert!(
             result
                 .response
@@ -281,11 +345,11 @@ fn failover_is_ordered_and_scrubs_secrets() {
         &dir,
         &[
             ("DEKIDE_GEMINI_ENDPOINT", &first),
-            ("DEKIDE_OLLAMA_ENDPOINT", &closed_endpoint()),
+            ("DEKIDE_LLAMA_CPP_ENDPOINT", &closed_endpoint()),
             ("DEKIDE_OPENAI_COMPAT_ENDPOINT", &last),
             (
                 "DEKIDE_FALLBACK_PROVIDERS",
-                "gemini,typesafe,ollama,ollama,openai_compat",
+                "gemini,typesafe,llama_cpp,llama_cpp,openai_compat",
             ),
             ("DEKIDE_TIMEOUT_MS", "500"),
         ],
@@ -300,7 +364,7 @@ fn failover_is_ordered_and_scrubs_secrets() {
     assert!(
         reason.contains("429")
             && reason.contains("typesafe: missing_api_key")
-            && reason.contains("ollama: HTTP"),
+            && reason.contains("llama_cpp: HTTP"),
         "{reason}"
     );
     assert_eq!(res.provider_used, "openai_compat");
@@ -345,7 +409,7 @@ fn provider_cli_persists_only_definitions_and_uses_custom_credentials() {
         "config",
         "set",
         "fallback-providers",
-        "gemini,ollama,typesafe",
+        "gemini,llama_cpp,typesafe",
     ]);
     assert_eq!(run(&["provider"]), run(&["provider", "list"]));
     assert!(run(&["provider"]).contains("CUSTOM_TOKEN"));
@@ -354,7 +418,7 @@ fn provider_cli_persists_only_definitions_and_uses_custom_credentials() {
     let c = client(&dir, &[("CUSTOM_TOKEN", secret)]);
     assert_eq!(
         c.config.fallback_providers,
-        ["gemini", "ollama", "typesafe"]
+        ["gemini", "llama_cpp", "typesafe"]
     );
     let mut req = request("auto");
     req.questions = policy().questions;
@@ -405,8 +469,8 @@ fn eval_reports_conservative_tier_and_native_rejection() {
         ])
         .env("GEMINI_API_KEY", "test-credential")
         .env("DEKIDE_GEMINI_ENDPOINT", url)
-        .env("DEKIDE_FALLBACK_PROVIDERS", "ollama")
-        .env("DEKIDE_OLLAMA_ENDPOINT", backup)
+        .env("DEKIDE_FALLBACK_PROVIDERS", "llama_cpp")
+        .env("DEKIDE_LLAMA_CPP_ENDPOINT", backup)
         .output()
         .unwrap();
     assert!(
@@ -422,7 +486,7 @@ fn eval_reports_conservative_tier_and_native_rejection() {
     assert_eq!(report["calibration"], "uncalibrated");
     assert_eq!(report["cases"][0]["verdict"], "reject");
     assert_eq!(report["cases"][1]["verdict"], "abstain");
-    assert_eq!(report["cases"][1]["provider_used"], "ollama");
+    assert_eq!(report["cases"][1]["provider_used"], "llama_cpp");
     assert_eq!(server.join().unwrap().len(), 2);
     assert_eq!(worker.join().unwrap().len(), 1);
 }
@@ -439,8 +503,8 @@ fn mcp_reload_preserves_breaker_until_probe_and_reports_route() {
     let (backup, worker) = mock(vec![(200, "", route()); 3]);
     let mut child = cli(&dir)
         .arg("mcp")
-        .env("DEKIDE_PROVIDER", "ollama")
-        .env("DEKIDE_OLLAMA_ENDPOINT", closed_endpoint())
+        .env("DEKIDE_PROVIDER", "llama_cpp")
+        .env("DEKIDE_LLAMA_CPP_ENDPOINT", closed_endpoint())
         .env("DEKIDE_TIMEOUT_MS", "500")
         .env("DEKIDE_CIRCUIT_BREAKER_COOLDOWN_MS", "900")
         .env("DEKIDE_OPENAI_COMPAT_ENDPOINT", backup)
@@ -514,8 +578,8 @@ fn hook_logs_privacy_fallback_and_suppresses_uncalibrated_action() {
             "--log",
         ])
         .arg(&log)
-        .env("DEKIDE_FALLBACK_PROVIDERS", "ollama")
-        .env("DEKIDE_OLLAMA_ENDPOINT", backup)
+        .env("DEKIDE_FALLBACK_PROVIDERS", "llama_cpp")
+        .env("DEKIDE_LLAMA_CPP_ENDPOINT", backup)
         .env("GEMINI_API_KEY", "private-token")
         .env("DEKIDE_GEMINI_ENDPOINT", closed_endpoint())
         .stdin(Stdio::piped())
@@ -530,7 +594,7 @@ fn hook_logs_privacy_fallback_and_suppresses_uncalibrated_action() {
     let text = fs::read_to_string(log).unwrap();
     assert!(!text.contains("private-token"));
     let entry: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(entry["provider"], "ollama", "{entry}");
+    assert_eq!(entry["provider"], "llama_cpp", "{entry}");
     assert_eq!(entry["verdict"], "abstain");
     assert_eq!(entry["calibration"], "uncalibrated");
     assert!(
@@ -559,9 +623,9 @@ fn quota_errors_fail_over_but_access_denials_stop() {
         &dir,
         &[
             ("DEKIDE_GEMINI_ENDPOINT", &endpoint),
-            ("DEKIDE_OLLAMA_ENDPOINT", &local),
+            ("DEKIDE_LLAMA_CPP_ENDPOINT", &local),
             ("GEMINI_API_KEY", secret),
-            ("DEKIDE_FALLBACK_PROVIDERS", "ollama"),
+            ("DEKIDE_FALLBACK_PROVIDERS", "llama_cpp"),
         ],
     );
     let mut req = request("gemini");
@@ -622,8 +686,8 @@ fn identical_tokens_use_each_questions_own_offsets() {
         {"token":"},\"first\":{\"answer\":"},token(0.9),{"token":"}}"}
     ]);
     let (url, worker) = mock(vec![(200, "", raw)]);
-    let c = client(&dir, &[("DEKIDE_OLLAMA_ENDPOINT", &url)]);
-    let mut req = request("ollama");
+    let c = client(&dir, &[("DEKIDE_LLAMA_CPP_ENDPOINT", &url)]);
+    let mut req = request("llama_cpp");
     let q = policy().questions["ok"].clone();
     req.questions = BTreeMap::from([("first".into(), q.clone()), ("second".into(), q)]);
     let res = c.decide(&req).unwrap();
@@ -643,30 +707,30 @@ fn unknown_fallback_name_does_not_block_primary_and_provider_remove_prunes_fallb
     let c1 = client(
         &dir,
         &[
-            ("DEKIDE_OLLAMA_ENDPOINT", &ok_url),
+            ("DEKIDE_LLAMA_CPP_ENDPOINT", &ok_url),
             ("DEKIDE_FALLBACK_PROVIDERS", "olama"),
         ],
     );
-    let mut req1 = request("ollama");
+    let mut req1 = request("llama_cpp");
     req1.questions = policy().questions;
     let res1 = c1.decide(&req1).unwrap();
-    assert_eq!(res1.provider_used, "ollama");
+    assert_eq!(res1.provider_used, "llama_cpp");
     assert!(res1.fallback_reason.is_none());
 
-    // 2. Failing primary skips unknown fallback name, records unknown_provider, and reaches ollama.
+    // 2. Failing primary skips unknown fallback name, records unknown_provider, and reaches llama_cpp.
     let c2 = client(
         &dir,
         &[
             ("DEKIDE_GEMINI_ENDPOINT", &fail_url),
             ("GEMINI_API_KEY", "test-key"),
-            ("DEKIDE_OLLAMA_ENDPOINT", &ok_url),
-            ("DEKIDE_FALLBACK_PROVIDERS", "olama,ollama"),
+            ("DEKIDE_LLAMA_CPP_ENDPOINT", &ok_url),
+            ("DEKIDE_FALLBACK_PROVIDERS", "olama,llama_cpp"),
         ],
     );
     let mut req2 = request("gemini");
     req2.questions = policy().questions;
     let res2 = c2.decide(&req2).unwrap();
-    assert_eq!(res2.provider_used, "ollama");
+    assert_eq!(res2.provider_used, "llama_cpp");
     let reason = res2.fallback_reason.unwrap();
     assert!(
         reason.contains("429") && reason.contains("olama: unknown_provider"),
@@ -682,23 +746,23 @@ fn unknown_fallback_name_does_not_block_primary_and_provider_remove_prunes_fallb
             "add",
             "lab",
             "--endpoint",
-            "http://127.0.0.1:11434/v1",
+            "http://127.0.0.1:8000/v1",
             "--model",
-            "qwen2.5:7b",
+            "local",
             "--no-auth",
         ])
         .output()
         .unwrap();
     assert!(add.status.success());
     let set_fb = cli(&dir)
-        .args(["config", "set", "fallback-providers", "lab,ollama"])
+        .args(["config", "set", "fallback-providers", "lab,llama_cpp"])
         .output()
         .unwrap();
     assert!(set_fb.status.success());
     let rm = cli(&dir).args(["provider", "rm", "lab"]).output().unwrap();
     assert!(rm.status.success());
     let saved = load_user_config(&dir.0).unwrap();
-    assert_eq!(saved.fallback_providers, Some(vec!["ollama".into()]));
+    assert_eq!(saved.fallback_providers, Some(vec!["llama_cpp".into()]));
 
     // 4. `auto` is rejected in fallback-providers.
     let bad_fb = cli(&dir)
@@ -720,8 +784,8 @@ fn single_provider_mcp_never_locks_out_and_endpoint_change_clears_breaker() {
     ]);
     let mut child = cli(&dir)
         .arg("mcp")
-        .env("DEKIDE_PROVIDER", "ollama")
-        .env("DEKIDE_OLLAMA_ENDPOINT", &url)
+        .env("DEKIDE_PROVIDER", "llama_cpp")
+        .env("DEKIDE_LLAMA_CPP_ENDPOINT", &url)
         .env("DEKIDE_CIRCUIT_BREAKER_COOLDOWN_MS", "30000")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -760,8 +824,8 @@ fn single_provider_mcp_never_locks_out_and_endpoint_change_clears_breaker() {
     save_user_config(
         &dir2.0,
         &SavedConfig {
-            provider: Some("ollama".into()),
-            ollama_endpoint: Some(closed_endpoint()),
+            provider: Some("llama_cpp".into()),
+            llama_cpp_endpoint: Some(closed_endpoint()),
             openai_compat_endpoint: Some(backup_url),
             fallback_providers: Some(vec!["openai_compat".into()]),
             timeout_ms: Some(500),
@@ -794,10 +858,10 @@ fn single_provider_mcp_never_locks_out_and_endpoint_change_clears_breaker() {
     let r1 = call2(1);
     assert_eq!(r1["provider_used"], "openai_compat");
     let mut updated = load_user_config(&dir2.0).unwrap();
-    updated.ollama_endpoint = Some(new_primary_url);
+    updated.llama_cpp_endpoint = Some(new_primary_url);
     save_user_config(&dir2.0, &updated).unwrap();
     let r2 = call2(2);
-    assert_eq!(r2["provider_used"], "ollama");
+    assert_eq!(r2["provider_used"], "llama_cpp");
     assert!(r2.get("fallback_reason").is_none());
     drop(child2.stdin.take());
     assert!(child2.wait().unwrap().success());

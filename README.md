@@ -67,7 +67,7 @@ You can pass input with `--input` (text or `@path`), piped stdin, or the spec `i
 | --- | --- | --- | --- |
 | `gemini` | `gemini-decision-1` | `noul`, `choice`, `score` | Text, JSON as text, image, audio, video, PDF |
 | `typesafe` | `jev-latest` | `noul`, `choice`, `score`, `box` | Text, JSON state, inline PNG/JPEG |
-| `ollama` | `qwen2.5:7b` | `noul`, `choice`, `score` | Text, JSON, images |
+| `llama_cpp` | `local` | `noul`, `choice`, `score` | Text, JSON, images |
 | `openai_compat` | `gpt-4o-mini` | `noul`, `choice`, `score` | Text, JSON, images |
 | `gemini-flash-lite` | `gemini-2.5-flash-lite` | `noul`, `choice`, `score` | Text, JSON, images |
 
@@ -83,18 +83,25 @@ Settings follow a fixed precedence ladder from highest to lowest:
 
 Copy `dekide.env.example` to `dekide.env` for project-local overrides, or run `dekide config set <key> <value>` for user-wide defaults. `dekide config set` accepts kebab-case (`paid-tier`), snake_case (`paid_tier`), and `DEKIDE_*` names. API keys are never saved in `config.json` or `dekide.env`.
 
-Key resolution checks an explicit key first, then environment variables (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `TYPESAFE_API_KEY`), then `<key_dir>/<provider>.key`. The key directory defaults to `$XDG_CONFIG_HOME/dekide` or `~/.config/dekide`. Run `dekide key set <provider>` to write a `0600` key file on Unix without echoing the secret. In `auto` mode, deKide checks providers with keys first, starting with Gemini and TypeSafe. Without a key, it selects Ollama.
+Key resolution checks an explicit key first, then environment variables (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `TYPESAFE_API_KEY`), then `<key_dir>/<provider>.key`. The key directory defaults to `$XDG_CONFIG_HOME/dekide` or `~/.config/dekide`. Run `dekide key set <provider>` to write a `0600` key file on Unix without echoing the secret. In `auto` mode, deKide checks providers with keys first, starting with Gemini and TypeSafe. Without a key, it selects the local `llama_cpp` provider.
 
 ### Local models and fallback
 
-With Ollama running and `qwen2.5:7b` installed, try a local decision.
+The recommended local provider is `llama_cpp`. It talks to `llama-server` from llama.cpp. Start the server with a model from Hugging Face. Then run a local decision.
 
 ```sh
-dekide doctor --live --provider ollama
-dekide preset route-skill --provider ollama --input "Review the patch"
+llama-server -hf <org>/<repo>:<quant> --port 9931
+dekide doctor --live --provider llama_cpp
+dekide preset route-skill --provider llama_cpp --input "Review the patch"
 ```
 
-Both `ollama` and `openai_compat` default to `http://localhost:11434/v1`. Set `openai-compat-endpoint` and `openai-compat-model` for LM Studio, llama.cpp, vLLM or OpenRouter. For a remote endpoint, use `DEKIDE_OPENAI_COMPAT_API_KEY`, `OPENAI_API_KEY` or `dekide key set openai_compat`. Loopback endpoints need no key. Image support depends on the model.
+To serve several GGUF files from one folder, start the server in router mode with `llama-server --models-dir <dir> --port 9931`. Then set `llama-cpp-model` to the model name that the server lists.
+
+The `llama_cpp` provider defaults to `http://127.0.0.1:9931/v1` and model `local`. Port 9931 is the current `llama-server` default. The `--port 9931` flag keeps older builds on the same port. The `127.0.0.1` address avoids a Windows delay when `localhost` resolves to `::1` first. Change the endpoint with `dekide config set llama-cpp-endpoint <url>` or `DEKIDE_LLAMA_CPP_ENDPOINT`. Change the model with `llama-cpp-model` or `DEKIDE_LLAMA_CPP_MODEL`.
+
+The provider needs no key. If you start `llama-server --api-key <key>`, set `DEKIDE_LLAMA_CPP_API_KEY` or `LLAMA_API_KEY`, or run `dekide key set llama_cpp`. deKide then sends the key as a bearer token.
+
+For any other OpenAI-compatible server, use the generic `openai_compat` provider. It defaults to `http://127.0.0.1:8000/v1`. Set `openai-compat-endpoint` and `openai-compat-model` for your server, for example vLLM, LM Studio or OpenRouter. For a remote endpoint, use `DEKIDE_OPENAI_COMPAT_API_KEY`, `OPENAI_API_KEY` or `dekide key set openai_compat`. Loopback endpoints need no key. Image support depends on the model.
 
 To keep several endpoints, give each one a name. Replace `local-model` with the ID your server advertises.
 
@@ -102,7 +109,7 @@ To keep several endpoints, give each one a name. Replace `local-model` with the 
 dekide provider add studio --endpoint http://localhost:1234/v1 --model local-model --no-auth
 dekide provider list
 dekide config set provider gemini
-dekide config set fallback-providers ollama,studio
+dekide config set fallback-providers llama_cpp,studio
 ```
 
 Use `--api-key-env VAR` to name a process variable for an authenticated provider. Keep credentials out of URLs. Use `--free-tier` for a service that needs the repository privacy guard. The default wire format is `openai-compat`. Use `--kind gemini-generative` for Gemini GenerateContent. Remove a definition with `dekide provider remove studio`, which also prunes it from saved `fallback_providers`.

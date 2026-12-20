@@ -398,11 +398,9 @@ impl DecisionClient {
             }
             // A request override belongs only to the primary. Never forward its key to a fallback.
             let explicit = if i == 0 { api_key } else { None };
-            let key = if provider.requires_auth() {
-                self.config.resolve_api_key(provider, explicit)?
-            } else {
-                None
-            };
+            // A provider without required auth can still take an optional key, for example
+            // llama-server started with --api-key. Resolve the key for every provider.
+            let key = self.config.resolve_api_key(provider, explicit)?;
             if provider.requires_auth() && key.is_none() {
                 if last {
                     return Err(DecisionError::Invalid(format!(

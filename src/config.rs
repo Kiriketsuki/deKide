@@ -59,7 +59,8 @@ impl CustomProviderConfig {
                 name,
                 "gemini"
                     | "typesafe"
-                    | "ollama"
+                    | "llama_cpp"
+                    | "llama-cpp"
                     | "openai_compat"
                     | "gemini-flash-lite"
                     | "gemini_flash_lite"
@@ -109,9 +110,9 @@ fn parse_fallbacks(raw: &str) -> Result<Vec<String>, DecisionError> {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ollama_model: Option<String>,
+    pub llama_cpp_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ollama_endpoint: Option<String>,
+    pub llama_cpp_endpoint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub openai_compat_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -178,8 +179,8 @@ pub enum ConfigKey {
     GithubApiBase,
     HookLog,
     HookMode,
-    OllamaModel,
-    OllamaEndpoint,
+    LlamaCppModel,
+    LlamaCppEndpoint,
     OpenAiCompatModel,
     OpenAiCompatEndpoint,
     GeminiFlashLiteModel,
@@ -204,8 +205,8 @@ impl ConfigKey {
         Self::GithubApiBase,
         Self::HookLog,
         Self::HookMode,
-        Self::OllamaModel,
-        Self::OllamaEndpoint,
+        Self::LlamaCppModel,
+        Self::LlamaCppEndpoint,
         Self::OpenAiCompatModel,
         Self::OpenAiCompatEndpoint,
         Self::GeminiFlashLiteModel,
@@ -230,8 +231,8 @@ impl ConfigKey {
             Self::GithubApiBase => "github-api-base",
             Self::HookLog => "hook-log",
             Self::HookMode => "hook-mode",
-            Self::OllamaModel => "ollama-model",
-            Self::OllamaEndpoint => "ollama-endpoint",
+            Self::LlamaCppModel => "llama-cpp-model",
+            Self::LlamaCppEndpoint => "llama-cpp-endpoint",
             Self::OpenAiCompatModel => "openai-compat-model",
             Self::OpenAiCompatEndpoint => "openai-compat-endpoint",
             Self::GeminiFlashLiteModel => "gemini-flash-lite-model",
@@ -257,8 +258,8 @@ impl ConfigKey {
             Self::GithubApiBase => "DEKIDE_GITHUB_API_BASE",
             Self::HookLog => "DEKIDE_HOOK_LOG",
             Self::HookMode => "DEKIDE_HOOK_MODE",
-            Self::OllamaModel => "DEKIDE_OLLAMA_MODEL",
-            Self::OllamaEndpoint => "DEKIDE_OLLAMA_ENDPOINT",
+            Self::LlamaCppModel => "DEKIDE_LLAMA_CPP_MODEL",
+            Self::LlamaCppEndpoint => "DEKIDE_LLAMA_CPP_ENDPOINT",
             Self::OpenAiCompatModel => "DEKIDE_OPENAI_COMPAT_MODEL",
             Self::OpenAiCompatEndpoint => "DEKIDE_OPENAI_COMPAT_ENDPOINT",
             Self::GeminiFlashLiteModel => "DEKIDE_GEMINI_FLASH_LITE_MODEL",
@@ -294,8 +295,8 @@ impl ConfigKey {
             "github-api-base" => Ok(Self::GithubApiBase),
             "hook-log" => Ok(Self::HookLog),
             "hook-mode" => Ok(Self::HookMode),
-            "ollama-model" => Ok(Self::OllamaModel),
-            "ollama-endpoint" => Ok(Self::OllamaEndpoint),
+            "llama-cpp-model" => Ok(Self::LlamaCppModel),
+            "llama-cpp-endpoint" => Ok(Self::LlamaCppEndpoint),
             "openai-compat-model" => Ok(Self::OpenAiCompatModel),
             "openai-compat-endpoint" => Ok(Self::OpenAiCompatEndpoint),
             "gemini-flash-lite-model" => Ok(Self::GeminiFlashLiteModel),
@@ -395,14 +396,14 @@ impl SavedConfig {
                 self.hook_mode = Some(v.clone());
                 Ok(v)
             }
-            ConfigKey::OllamaModel => {
-                let v = validate_non_empty("ollama-model", raw_value)?;
-                self.ollama_model = Some(v.clone());
+            ConfigKey::LlamaCppModel => {
+                let v = validate_non_empty("llama-cpp-model", raw_value)?;
+                self.llama_cpp_model = Some(v.clone());
                 Ok(v)
             }
-            ConfigKey::OllamaEndpoint => {
-                let v = validate_http_url("ollama-endpoint", raw_value)?;
-                self.ollama_endpoint = Some(v.clone());
+            ConfigKey::LlamaCppEndpoint => {
+                let v = validate_http_url("llama-cpp-endpoint", raw_value)?;
+                self.llama_cpp_endpoint = Some(v.clone());
                 Ok(v)
             }
             ConfigKey::OpenAiCompatModel => {
@@ -461,8 +462,8 @@ impl SavedConfig {
             ConfigKey::GithubApiBase => self.github_api_base.take().is_some(),
             ConfigKey::HookLog => self.hook_log.take().is_some(),
             ConfigKey::HookMode => self.hook_mode.take().is_some(),
-            ConfigKey::OllamaModel => self.ollama_model.take().is_some(),
-            ConfigKey::OllamaEndpoint => self.ollama_endpoint.take().is_some(),
+            ConfigKey::LlamaCppModel => self.llama_cpp_model.take().is_some(),
+            ConfigKey::LlamaCppEndpoint => self.llama_cpp_endpoint.take().is_some(),
             ConfigKey::OpenAiCompatModel => self.openai_compat_model.take().is_some(),
             ConfigKey::OpenAiCompatEndpoint => self.openai_compat_endpoint.take().is_some(),
             ConfigKey::GeminiFlashLiteModel => self.gemini_flash_lite_model.take().is_some(),
@@ -482,8 +483,8 @@ impl SavedConfig {
 }
 
 pub struct Config {
-    pub ollama_model: Option<String>,
-    pub ollama_endpoint: Option<String>,
+    pub llama_cpp_model: Option<String>,
+    pub llama_cpp_endpoint: Option<String>,
     pub openai_compat_model: Option<String>,
     pub openai_compat_endpoint: Option<String>,
     pub gemini_flash_lite_model: Option<String>,
@@ -826,15 +827,15 @@ impl Config {
             mode
         };
 
-        let ollama_model = resolve_str(
-            ConfigKey::OllamaModel,
-            saved.ollama_model.as_deref(),
+        let llama_cpp_model = resolve_str(
+            ConfigKey::LlamaCppModel,
+            saved.llama_cpp_model.as_deref(),
             &mut sources,
             &mut effective_env,
         );
-        let ollama_endpoint = resolve_str(
-            ConfigKey::OllamaEndpoint,
-            saved.ollama_endpoint.as_deref(),
+        let llama_cpp_endpoint = resolve_str(
+            ConfigKey::LlamaCppEndpoint,
+            saved.llama_cpp_endpoint.as_deref(),
             &mut sources,
             &mut effective_env,
         );
@@ -879,7 +880,7 @@ impl Config {
             &mut effective_env,
         );
         for endpoint in [
-            &ollama_endpoint,
+            &llama_cpp_endpoint,
             &gemini_endpoint,
             &typesafe_endpoint,
             &gemini_flash_lite_endpoint,
@@ -918,8 +919,8 @@ impl Config {
             github_api_base,
             hook_log,
             hook_mode,
-            ollama_model,
-            ollama_endpoint,
+            llama_cpp_model,
+            llama_cpp_endpoint,
             openai_compat_model,
             openai_compat_endpoint,
             gemini_flash_lite_model,
@@ -966,8 +967,8 @@ impl Config {
             ConfigKey::GithubApiBase => self.github_api_base.clone(),
             ConfigKey::HookLog => self.hook_log.clone(),
             ConfigKey::HookMode => Some(self.hook_mode.clone()),
-            ConfigKey::OllamaModel => self.ollama_model.clone(),
-            ConfigKey::OllamaEndpoint => self.ollama_endpoint.clone(),
+            ConfigKey::LlamaCppModel => self.llama_cpp_model.clone(),
+            ConfigKey::LlamaCppEndpoint => self.llama_cpp_endpoint.clone(),
             ConfigKey::OpenAiCompatModel => self.openai_compat_model.clone(),
             ConfigKey::OpenAiCompatEndpoint => self.openai_compat_endpoint.clone(),
             ConfigKey::GeminiFlashLiteModel => self.gemini_flash_lite_model.clone(),

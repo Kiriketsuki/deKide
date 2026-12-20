@@ -37,10 +37,14 @@ impl OpenAiCompatProvider {
     }
 
     pub(super) fn builtins(cfg: Option<&Config>) -> [Self; 3] {
-        let local = "http://localhost:11434/v1";
+        // llama-server listens on port 9931 by default. The 127.0.0.1 literal avoids the
+        // Windows delay where localhost resolves to ::1 first.
+        let llama = "http://127.0.0.1:9931/v1";
+        // The generic endpoint stays a separate loopback default, so a vLLM, LM Studio or
+        // other server never shares its settings with the llama.cpp provider.
         let compat = cfg
             .and_then(|c| c.openai_compat_endpoint.as_deref())
-            .unwrap_or(local);
+            .unwrap_or("http://127.0.0.1:8000/v1");
         let builtin =
             |name: &str, label: &str, endpoint: &str, model: &str, env, no_auth, kind| Self {
                 name: name.into(),
@@ -57,13 +61,13 @@ impl OpenAiCompatProvider {
             };
         [
             builtin(
-                "ollama",
-                "Ollama",
-                cfg.and_then(|c| c.ollama_endpoint.as_deref())
-                    .unwrap_or(local),
-                cfg.and_then(|c| c.ollama_model.as_deref())
-                    .unwrap_or("qwen2.5:7b"),
-                &["OLLAMA_API_KEY"],
+                "llama_cpp",
+                "llama.cpp",
+                cfg.and_then(|c| c.llama_cpp_endpoint.as_deref())
+                    .unwrap_or(llama),
+                cfg.and_then(|c| c.llama_cpp_model.as_deref())
+                    .unwrap_or("local"),
+                &["DEKIDE_LLAMA_CPP_API_KEY", "LLAMA_API_KEY"],
                 true,
                 CompatKind::OpenAiChat,
             ),
@@ -147,22 +151,31 @@ impl OpenAiCompatProvider {
             Value::Array(parts)
         };
         let mut payload = json!({
-            "model":call.model,"temperature":0.0,"logprobs":true,"top_logprobs":5,
+            "model":call.model,"temperature":0.0,"stream":false,"logprobs":true,"top_logprobs":5,
             "messages":[{"role":"system","content":instructions},{"role":"user","content":content}],
             "response_format":{"type":"json_schema","json_schema":{"name":"decisions","strict":true,"schema":schema}}
         });
-        for stage in 0..=2 {
+        // Each 400 or 422 removes one feature. The schema goes first and the logprobs go
+        // second, so a server that only rejects strict schemas still returns calibration data.
+        for stage in 0..=3 {
             match http.post_json(self.name(), &url, &headers, &payload, &[key]) {
                 Err(DecisionError::Api {
                     status: 400 | 422, ..
-                }) if stage < 2 => {
-                    let obj = payload.as_object_mut().unwrap();
-                    obj.remove("logprobs");
-                    obj.remove("top_logprobs");
-                    if stage == 0 {
-                        obj.insert("response_format".into(), json!({"type":"json_object"}));
-                    } else {
-                        obj.remove("response_format");
+                }) if stage < 3 => {
+                    let Some(obj) = payload.as_object_mut() else {
+                        return Err(invalid("Chat payload is not an object"));
+                    };
+                    match stage {
+                        0 => {
+                            obj.insert("response_format".into(), json!({"type":"json_object"}));
+                        }
+                        1 => {
+                            obj.remove("logprobs");
+                            obj.remove("top_logprobs");
+                        }
+                        _ => {
+                            obj.remove("response_format");
+                        }
                     }
                 }
                 result => return result,

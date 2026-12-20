@@ -30,14 +30,14 @@ Configure API keys and persistent defaults with `dekide setup`, `dekide key set 
 
 Call `dekide_providers` to see saved endpoints and built-in providers. Each row includes `endpoint`, `requiresAuth` and `isLocal`. The last field identifies a loopback address. It does not disable Gemini Free Tier checks.
 
-Set `dekide config set fallback-providers ollama,typesafe` to try those providers after the primary. The server retains provider cooldowns across configuration reloads. A transient failure starts a 30-second cooldown. Each repeated failure doubles the delay up to four times the base or 300 seconds, whichever is shorter. Set `circuit-breaker-cooldown-ms` to change the base. A successful call resets the delay.
+Set `dekide config set fallback-providers llama_cpp,typesafe` to try those providers after the primary. The server retains provider cooldowns across configuration reloads. A transient failure starts a 30-second cooldown. Each repeated failure doubles the delay up to four times the base or 300 seconds, whichever is shorter. Set `circuit-breaker-cooldown-ms` to change the base. A successful call resets the delay.
 
 Decision and route results include `provider_used`, `calibration` and an optional `fallback_reason`. A reason of `circuit_open` means the server skipped that provider without an HTTP call. Policy results include these fields under `response`.
 
 For a route that needs calibrated answers, send these tool arguments.
 
 ```json
-{"input":"Review this patch","provider":"ollama","require_calibrated":true}
+{"input":"Review this patch","provider":"llama_cpp","require_calibrated":true}
 ```
 
 If an uncalibrated route would return `act`, the tool returns `suggest`. Read `top_candidate` for the proposed route. The `choice` field contains the configured fallback.
