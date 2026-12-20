@@ -109,6 +109,90 @@ fn schema_rejection_keeps_logprobs_calibration() {
 }
 
 #[test]
+fn loopback_openai_compat_never_sends_the_cloud_openai_key() {
+    let dir = TempDir::new();
+    let mut req = request("openai_compat");
+    req.questions = policy().questions;
+    let (url, worker) = mock(vec![(200, "", simple())]);
+    let c = client(
+        &dir,
+        &[
+            ("DEKIDE_OPENAI_COMPAT_ENDPOINT", &url),
+            ("OPENAI_API_KEY", "sk-cloud"),
+        ],
+    );
+    c.decide(&req).unwrap();
+    assert!(
+        !worker.join().unwrap()[0]
+            .headers
+            .contains_key("authorization")
+    );
+
+    // auto must not pick the loopback endpoint because of the cloud key.
+    let c = client(&dir, &[("OPENAI_API_KEY", "sk-cloud")]);
+    let picked = c.registry.resolve("auto", &c.config, None).unwrap();
+    assert_eq!(picked.name(), "llama_cpp");
+
+    // The dedicated variable still reaches the loopback endpoint.
+    let (url, worker) = mock(vec![(200, "", simple())]);
+    let c = client(
+        &dir,
+        &[
+            ("DEKIDE_OPENAI_COMPAT_ENDPOINT", &url),
+            ("OPENAI_API_KEY", "sk-cloud"),
+            ("DEKIDE_OPENAI_COMPAT_API_KEY", "compat-secret"),
+        ],
+    );
+    c.decide(&req).unwrap();
+    assert_eq!(
+        worker.join().unwrap()[0]
+            .headers
+            .get("authorization")
+            .map(String::as_str),
+        Some("Bearer compat-secret")
+    );
+}
+
+#[test]
+fn override_key_stays_with_primary_and_key_file_reaches_no_auth_fallback() {
+    let dir = TempDir::new();
+    let (fail_url, fail_worker) = mock(vec![(429, "", json!({"error":{"message":"quota"}}))]);
+    let (ok_url, ok_worker) = mock(vec![(200, "", simple()), (200, "", simple())]);
+    let mut req = request("gemini");
+    req.questions = policy().questions;
+
+    // Without a llama_cpp key, the fallback request carries no Authorization header.
+    let c = client(
+        &dir,
+        &[
+            ("DEKIDE_GEMINI_ENDPOINT", &fail_url),
+            ("DEKIDE_LLAMA_CPP_ENDPOINT", &ok_url),
+            ("DEKIDE_FALLBACK_PROVIDERS", "llama_cpp"),
+        ],
+    );
+    let res = c.decide_with_key(&req, Some("primary-override")).unwrap();
+    assert_eq!(res.provider_used, "llama_cpp");
+    let primary = &fail_worker.join().unwrap()[0];
+    assert_eq!(
+        primary.headers.get("x-goog-api-key").map(String::as_str),
+        Some("primary-override")
+    );
+
+    // With a llama_cpp.key file, the no-auth primary sends that key.
+    fs::write(dir.0.join("llama_cpp.key"), "file-secret\n").unwrap();
+    let c = client(&dir, &[("DEKIDE_LLAMA_CPP_ENDPOINT", &ok_url)]);
+    let mut local = req.clone();
+    local.provider = Some("llama_cpp".into());
+    c.decide(&local).unwrap();
+    let seen = ok_worker.join().unwrap();
+    assert!(!seen[0].headers.contains_key("authorization"));
+    assert_eq!(
+        seen[1].headers.get("authorization").map(String::as_str),
+        Some("Bearer file-secret")
+    );
+}
+
+#[test]
 fn llama_cpp_defaults_and_optional_key_reach_no_auth_loopback() {
     let dir = TempDir::new();
     let c = client(&dir, &[]);

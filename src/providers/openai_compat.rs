@@ -45,6 +45,13 @@ impl OpenAiCompatProvider {
         let compat = cfg
             .and_then(|c| c.openai_compat_endpoint.as_deref())
             .unwrap_or("http://127.0.0.1:8000/v1");
+        // The general OpenAI cloud key must never go to a local server. A loopback endpoint
+        // reads only its own variable and key file.
+        let compat_env: &'static [&'static str] = if is_loopback_url(compat) {
+            &["DEKIDE_OPENAI_COMPAT_API_KEY"]
+        } else {
+            &["DEKIDE_OPENAI_COMPAT_API_KEY", "OPENAI_API_KEY"]
+        };
         let builtin =
             |name: &str, label: &str, endpoint: &str, model: &str, env, no_auth, kind| Self {
                 name: name.into(),
@@ -77,7 +84,7 @@ impl OpenAiCompatProvider {
                 compat,
                 cfg.and_then(|c| c.openai_compat_model.as_deref())
                     .unwrap_or("gpt-4o-mini"),
-                &["DEKIDE_OPENAI_COMPAT_API_KEY", "OPENAI_API_KEY"],
+                compat_env,
                 is_loopback_url(compat),
                 CompatKind::OpenAiChat,
             ),
@@ -157,11 +164,11 @@ impl OpenAiCompatProvider {
         });
         // Each 400 or 422 removes one feature. The schema goes first and the logprobs go
         // second, so a server that only rejects strict schemas still returns calibration data.
-        for stage in 0..=3 {
+        for stage in 0..3 {
             match http.post_json(self.name(), &url, &headers, &payload, &[key]) {
                 Err(DecisionError::Api {
                     status: 400 | 422, ..
-                }) if stage < 3 => {
+                }) => {
                     let Some(obj) = payload.as_object_mut() else {
                         return Err(invalid("Chat payload is not an object"));
                     };
@@ -181,7 +188,7 @@ impl OpenAiCompatProvider {
                 result => return result,
             }
         }
-        unreachable!()
+        http.post_json(self.name(), &url, &headers, &payload, &[key])
     }
 }
 

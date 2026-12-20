@@ -83,7 +83,7 @@ Settings follow a fixed precedence ladder from highest to lowest:
 
 Copy `dekide.env.example` to `dekide.env` for project-local overrides, or run `dekide config set <key> <value>` for user-wide defaults. `dekide config set` accepts kebab-case (`paid-tier`), snake_case (`paid_tier`), and `DEKIDE_*` names. API keys are never saved in `config.json` or `dekide.env`.
 
-Key resolution checks an explicit key first, then environment variables (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `TYPESAFE_API_KEY`), then `<key_dir>/<provider>.key`. The key directory defaults to `$XDG_CONFIG_HOME/dekide` or `~/.config/dekide`. Run `dekide key set <provider>` to write a `0600` key file on Unix without echoing the secret. In `auto` mode, deKide checks providers with keys first, starting with Gemini and TypeSafe. Without a key, it selects the local `llama_cpp` provider.
+Key resolution checks an explicit key first, then environment variables (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `TYPESAFE_API_KEY`), then `<key_dir>/<provider>.key`. The key directory defaults to `$XDG_CONFIG_HOME/dekide` or `~/.config/dekide`. Run `dekide key set <provider>` to write a `0600` key file on Unix without echoing the secret. In `auto` mode, deKide checks providers with keys first, starting with Gemini and TypeSafe. If no provider has a key, it selects the local `llama_cpp` provider.
 
 ### Local models and fallback
 
@@ -99,9 +99,9 @@ To serve several GGUF files from one folder, start the server in router mode wit
 
 The `llama_cpp` provider defaults to `http://127.0.0.1:9931/v1` and model `local`. Port 9931 is the current `llama-server` default. The `--port 9931` flag keeps older builds on the same port. The `127.0.0.1` address avoids a Windows delay when `localhost` resolves to `::1` first. Change the endpoint with `dekide config set llama-cpp-endpoint <url>` or `DEKIDE_LLAMA_CPP_ENDPOINT`. Change the model with `llama-cpp-model` or `DEKIDE_LLAMA_CPP_MODEL`.
 
-The provider needs no key. If you start `llama-server --api-key <key>`, set `DEKIDE_LLAMA_CPP_API_KEY` or `LLAMA_API_KEY`, or run `dekide key set llama_cpp`. deKide then sends the key as a bearer token.
+The provider needs no key. If you start `llama-server --api-key <key>`, set `DEKIDE_LLAMA_CPP_API_KEY` or `LLAMA_API_KEY`, or run `dekide key set llama_cpp`. deKide then sends the key as a bearer token. `DEKIDE_LLAMA_CPP_API_KEY` takes precedence. Meta's cloud Llama API also uses `LLAMA_API_KEY`, so set the dedicated variable if you export a Meta key.
 
-For any other OpenAI-compatible server, use the generic `openai_compat` provider. It defaults to `http://127.0.0.1:8000/v1`. Set `openai-compat-endpoint` and `openai-compat-model` for your server, for example vLLM, LM Studio or OpenRouter. For a remote endpoint, use `DEKIDE_OPENAI_COMPAT_API_KEY`, `OPENAI_API_KEY` or `dekide key set openai_compat`. Loopback endpoints need no key. Image support depends on the model.
+For any other OpenAI-compatible server, use the generic `openai_compat` provider. It defaults to `http://127.0.0.1:8000/v1`. Set `openai-compat-endpoint` and `openai-compat-model` for your server, for example vLLM, LM Studio or OpenRouter. For a remote endpoint, use `DEKIDE_OPENAI_COMPAT_API_KEY`, `OPENAI_API_KEY` or `dekide key set openai_compat`. Loopback endpoints need no key. A loopback endpoint never reads `OPENAI_API_KEY`, so your cloud key stays off local servers. Image support depends on the model.
 
 To keep several endpoints, give each one a name. Replace `local-model` with the ID your server advertises.
 
