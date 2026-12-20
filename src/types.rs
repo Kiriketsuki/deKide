@@ -144,8 +144,38 @@ pub struct Usage {
     pub by_modality: Vec<Value>,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Calibration {
+    Native,
+    Logprobs,
+    #[default]
+    Uncalibrated,
+}
+impl Calibration {
+    pub fn is_calibrated(self) -> bool {
+        self != Self::Uncalibrated
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Native => "native",
+            Self::Logprobs => "logprobs",
+            Self::Uncalibrated => "uncalibrated",
+        }
+    }
+}
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DecisionResponse {
+    #[serde(default)]
+    pub provider_used: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_reason: Option<String>,
+    #[serde(default)]
+    pub calibration: Calibration,
     pub provider: String,
     pub model: String,
     pub latency_ms: u64,
@@ -175,6 +205,8 @@ pub type PolicyAction = BTreeMap<String, Value>;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PolicySpec {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub require_calibrated: bool,
     pub name: String,
     pub version: String,
     pub description: String,
@@ -198,6 +230,12 @@ pub enum PolicyVerdict {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PolicyEvaluation {
+    #[serde(default)]
+    pub calibration: Calibration,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calibration_downgrade: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_action: Option<String>,
     pub policy: String,
     pub verdict: PolicyVerdict,
     pub confidence: f64,

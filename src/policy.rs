@@ -1,7 +1,7 @@
 use crate::{
     Answer, DecisionClient, DecisionError, DecisionInput, DecisionRequest, DecisionResponse,
     PolicyEvaluation, PolicySpec, PolicyThresholds, PolicyVerdict, PrivacyCheckContext,
-    PrivacyDecision, PrivacyMode, Question, check_privacy,
+    PrivacyMode, Question, check_privacy_for_provider,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -93,6 +93,8 @@ impl Default for PolicyEvalOptions {
 #[derive(Debug, Deserialize)]
 struct LegacyPreset {
     #[serde(default)]
+    require_calibrated: bool,
+    #[serde(default)]
     description: String,
     #[serde(default)]
     provider: Option<String>,
@@ -183,6 +185,7 @@ fn wrap_legacy_preset(name: &str, preset: LegacyPreset) -> Result<PolicySpec, De
         .or_else(|| preset.questions.keys().next().cloned());
 
     let spec = PolicySpec {
+        require_calibrated: preset.require_calibrated,
         name: name.to_owned(),
         version: "1".into(),
         description: preset.description,
@@ -554,9 +557,21 @@ pub fn evaluate_policy_answers(
         PolicyVerdict::Abstain
     };
 
+    let downgrade = spec.require_calibrated
+        && !res.calibration.is_calibrated()
+        && verdict != PolicyVerdict::Abstain;
     Ok(PolicyEvaluation {
+        calibration: res.calibration,
+        calibration_downgrade: downgrade.then(|| {
+            "Policy requires calibrated answers. The provider returned uncalibrated output.".into()
+        }),
+        suggested_action: downgrade.then(|| "suggest".into()),
         policy: spec.name.clone(),
-        verdict,
+        verdict: if downgrade {
+            PolicyVerdict::Abstain
+        } else {
+            verdict
+        },
         confidence,
         response: res,
     })
@@ -577,12 +592,7 @@ pub fn evaluate_policy(
         .as_deref()
         .or(spec.provider.as_deref())
         .unwrap_or(&client.config.provider);
-    let resolved_provider =
-        client
-            .registry
-            .resolve(requested_provider, &client.config, opts.api_key.as_deref())?;
-
-    if opts.check_privacy && !opts.allow_private {
+    let mut privacy = if opts.check_privacy && !opts.allow_private {
         let cwd = opts
             .cwd
             .clone()
@@ -593,7 +603,7 @@ pub fn evaluate_policy(
             .unwrap_or_else(|| client.config.effective_env());
         let ctx = PrivacyCheckContext {
             cwd,
-            provider: resolved_provider.name().to_owned(),
+            provider: String::new(),
             policy_privacy: spec.privacy,
             is_hook: opts.is_hook,
             env,
@@ -606,23 +616,25 @@ pub fn evaluate_policy(
                 .privacy_timeout
                 .unwrap_or_else(|| Duration::from_millis(client.config.timeout_ms.min(5_000))),
         };
-        if let PrivacyDecision::Block { reason } = check_privacy(&ctx) {
-            return Err(DecisionError::Invalid(format!(
-                "Privacy guard blocked policy '{}': {reason}",
-                spec.name
-            )));
-        }
-    }
+        Some(ctx)
+    } else {
+        None
+    };
 
     let req = DecisionRequest {
         input,
         questions: spec.questions.clone(),
-        provider: Some(resolved_provider.name().to_owned()),
+        provider: Some(requested_provider.to_owned()),
         model: opts.model.clone().or_else(|| spec.model.clone()),
         long_context: opts.long_context,
     };
 
-    let mut res = client.decide_with_key(&req, opts.api_key.as_deref())?;
+    let mut res = client.decide_guarded(&req, opts.api_key.as_deref(), |provider| {
+        privacy.as_mut().map(|ctx| {
+            ctx.provider = provider.name().into();
+            check_privacy_for_provider(ctx, provider)
+        })
+    })?;
     if !opts.raw {
         res.raw = None;
     }

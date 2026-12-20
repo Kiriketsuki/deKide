@@ -2,6 +2,22 @@
 
 This report records live calibration experiments for `deKide` on Google `gemini-decision-1` Free Tier. Every metric below comes from real API calls with `--perturb` enabled (`seed = 42`). All inputs use public repository code, synthetic thread transcripts, or local PNG fixtures.
 
+## Response calibration
+
+The `calibration` field describes the source of the numbers. Test accuracy on your own labeled cases before you choose thresholds.
+
+| Value | Source |
+| --- | --- |
+| `native` | The Gemini Decision or TypeSafe decision API returned the answer. |
+| `logprobs` | The provider returned usable token log probabilities for every requested decision. |
+| `uncalibrated` | At least one decision lacked usable token evidence. This includes older responses without calibration metadata. |
+
+For chat models, deKide locates each decision token in the original message. It exponentiates log probabilities and normalizes the mass over valid alternatives. A choice prefix must identify one criterion. A score uses the expected value of the zero-based levels. The top five tokens may omit valid alternatives. A model can also write its own confidence in JSON. That number alone never qualifies as token evidence.
+
+With `require_calibrated` enabled, an uncalibrated accept or reject becomes `abstain`. The policy records `calibration_downgrade` and sets `suggested_action` to `suggest`. Hooks suppress automatic action and log the calibration level and any fallback reason.
+
+Each `dekide eval` case records the provider and calibration level. The report shows `calibration_counts` and the least reliable level across cases. For example, a single uncalibrated fallback makes the report `uncalibrated`.
+
 ## Live Free-Tier Summary (42 Labeled Cases)
 
 Running `DEKIDE_LIVE=1 cargo test --test live -- --nocapture` evaluates all four starter policy packs with empirically tuned thresholds. A live probe also confirms non-zero `input_tokens` and `output_billed = false` on `gemini-decision-1`.

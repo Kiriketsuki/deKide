@@ -64,6 +64,11 @@ enum Command {
     },
     /// List embedded and local policy bundles
     Policies,
+    /// Manage saved OpenAI-compatible and Gemini Generative endpoints
+    Provider {
+        #[command(subcommand)]
+        action: Option<ProviderCommand>,
+    },
     /// Show available providers and key sources
     Providers,
     /// Inspect configuration and optionally run a live decision
@@ -120,6 +125,75 @@ enum Command {
         #[arg(long)]
         model: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum ProviderCommand {
+    List,
+    Add {
+        name: String,
+        #[arg(long)]
+        endpoint: String,
+        #[arg(long)]
+        model: String,
+        #[arg(long)]
+        display_name: Option<String>,
+        #[arg(long, value_enum, default_value = "openai-compat")]
+        kind: CompatKind,
+        #[arg(long)]
+        api_key_env: Option<String>,
+        #[arg(long)]
+        no_auth: bool,
+        #[arg(long)]
+        free_tier: bool,
+    },
+    #[command(visible_aliases=["rm","delete"])]
+    Remove {
+        name: String,
+    },
+}
+
+fn manage_provider(action: ProviderCommand) -> Result<Value> {
+    let config = Config::load()?;
+    let mut saved = load_user_config(&config.key_dir)?;
+    match action {
+        ProviderCommand::List => return Ok(DecisionClient::new(config).provider_report()?),
+        ProviderCommand::Add {
+            name,
+            endpoint,
+            model,
+            display_name,
+            kind,
+            api_key_env,
+            no_auth,
+            free_tier,
+        } => {
+            let definition = CustomProviderConfig {
+                endpoint,
+                model,
+                display_name,
+                kind,
+                api_key_env,
+                no_auth,
+                free_tier,
+            };
+            definition.validate(&name)?;
+            saved.providers.insert(name, definition);
+        }
+        ProviderCommand::Remove { name } => {
+            if saved.providers.remove(&name).is_none() {
+                return Err("Unknown custom provider".into());
+            }
+            if let Some(ref mut fallbacks) = saved.fallback_providers {
+                fallbacks.retain(|entry| !entry.eq_ignore_ascii_case(&name));
+                if fallbacks.is_empty() {
+                    saved.fallback_providers = None;
+                }
+            }
+        }
+    }
+    save_user_config(&config.key_dir, &saved)?;
+    Ok(DecisionClient::new(Config::load()?).provider_report()?)
 }
 
 #[derive(Args, Default)]
@@ -369,26 +443,6 @@ fn list_presets() -> Result<Value> {
         }));
     }
     Ok(json!({"presets":rows}))
-}
-
-fn provider_report(client: &DecisionClient) -> Result<Value> {
-    let mut rows = Vec::new();
-    for p in client.registry.list() {
-        let key = client.config.resolve_api_key(p, None)?;
-        rows.push(json!({
-            "name": p.name(),
-            "displayName": p.display_name(),
-            "defaultModel": p.default_model(),
-            "primitives": p.primitives(),
-            "modalities": p.modalities(),
-            "hasFreeTier": p.has_free_tier(),
-            "privacyNote": p.free_tier_privacy_warning(),
-            "envVars": p.env_vars(),
-            "configured": key.is_some() || !p.requires_auth(),
-            "keySource": key.map(|k| k.source).unwrap_or_else(|| "missing".into())
-        }));
-    }
-    Ok(json!({"defaultProvider":client.config.provider,"providers":rows}))
 }
 
 struct KeyStatusRow {
@@ -951,10 +1005,11 @@ pub fn run() -> Result<()> {
             )?;
             serde_json::to_value(eval)?
         }
-        Command::Providers => provider_report(&client()?)?,
+        Command::Provider { action } => manage_provider(action.unwrap_or(ProviderCommand::List))?,
+        Command::Providers => client()?.provider_report()?,
         Command::Doctor { live, provider } => {
             let client = client()?;
-            let mut report = provider_report(&client)?;
+            let mut report = client.provider_report()?;
             report["version"] = json!(env!("CARGO_PKG_VERSION"));
             report["keyDir"] = json!(client.config.key_dir);
             report["configPath"] = json!(client.config.config_path);

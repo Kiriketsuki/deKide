@@ -66,6 +66,9 @@ fn write_fake_git_repo(dir: &Path, remote_url: &str) {
 fn dummy_response(answers: BTreeMap<String, Answer>) -> DecisionResponse {
     DecisionResponse {
         provider: "gemini".into(),
+        provider_used: "gemini".into(),
+        fallback_reason: None,
+        calibration: Default::default(),
         model: "gemini-decision-1".into(),
         latency_ms: 10,
         answers,

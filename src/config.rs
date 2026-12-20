@@ -35,9 +35,98 @@ impl fmt::Debug for ApiKey {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomProviderConfig {
+    pub endpoint: String,
+    pub model: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub kind: crate::CompatKind,
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+    #[serde(default)]
+    pub no_auth: bool,
+    #[serde(default)]
+    pub free_tier: bool,
+}
+
+impl CustomProviderConfig {
+    pub fn validate(&self, name: &str) -> Result<(), DecisionError> {
+        if validate_provider_name(name)? != name
+            || matches!(
+                name,
+                "gemini"
+                    | "typesafe"
+                    | "llama_cpp"
+                    | "llama-cpp"
+                    | "openai_compat"
+                    | "gemini-flash-lite"
+                    | "gemini_flash_lite"
+            )
+        {
+            return Err(DecisionError::Invalid("Reserved provider name".into()));
+        }
+        for value in [
+            Some(name),
+            Some(self.model.as_str()),
+            self.api_key_env.as_deref(),
+            self.display_name.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if scrub_secrets(value, &[]) != value {
+                return Err(DecisionError::Invalid(
+                    "Use a key file or an environment variable for credentials".into(),
+                ));
+            }
+        }
+        validate_http_url("endpoint", &self.endpoint)?;
+        validate_non_empty("model", &self.model)?;
+        if let Some(var) = &self.api_key_env
+            && (var.is_empty()
+                || var.as_bytes()[0].is_ascii_digit()
+                || !var.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
+        {
+            return Err(DecisionError::Invalid(
+                "Expected an environment variable name".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn parse_fallbacks(raw: &str) -> Result<Vec<String>, DecisionError> {
+    raw.split([',', ';'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| validate_provider_name(&s.to_ascii_lowercase()))
+        .collect()
+}
+
 /// Non-secret persistent user settings stored in `<key_dir>/config.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llama_cpp_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llama_cpp_endpoint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openai_compat_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openai_compat_endpoint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gemini_flash_lite_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gemini_flash_lite_endpoint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_providers: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circuit_breaker_cooldown_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub providers: BTreeMap<String, CustomProviderConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,11 +179,20 @@ pub enum ConfigKey {
     GithubApiBase,
     HookLog,
     HookMode,
+    LlamaCppModel,
+    LlamaCppEndpoint,
+    OpenAiCompatModel,
+    OpenAiCompatEndpoint,
+    GeminiFlashLiteModel,
+    GeminiFlashLiteEndpoint,
+    FallbackProviders,
+    CircuitBreakerCooldownMs,
+    Providers,
     HookTimeoutMs,
 }
 
 impl ConfigKey {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 22] = [
         Self::Provider,
         Self::GeminiModel,
         Self::TypesafeModel,
@@ -107,6 +205,15 @@ impl ConfigKey {
         Self::GithubApiBase,
         Self::HookLog,
         Self::HookMode,
+        Self::LlamaCppModel,
+        Self::LlamaCppEndpoint,
+        Self::OpenAiCompatModel,
+        Self::OpenAiCompatEndpoint,
+        Self::GeminiFlashLiteModel,
+        Self::GeminiFlashLiteEndpoint,
+        Self::FallbackProviders,
+        Self::CircuitBreakerCooldownMs,
+        Self::Providers,
         Self::HookTimeoutMs,
     ];
 
@@ -124,6 +231,15 @@ impl ConfigKey {
             Self::GithubApiBase => "github-api-base",
             Self::HookLog => "hook-log",
             Self::HookMode => "hook-mode",
+            Self::LlamaCppModel => "llama-cpp-model",
+            Self::LlamaCppEndpoint => "llama-cpp-endpoint",
+            Self::OpenAiCompatModel => "openai-compat-model",
+            Self::OpenAiCompatEndpoint => "openai-compat-endpoint",
+            Self::GeminiFlashLiteModel => "gemini-flash-lite-model",
+            Self::GeminiFlashLiteEndpoint => "gemini-flash-lite-endpoint",
+            Self::FallbackProviders => "fallback-providers",
+            Self::CircuitBreakerCooldownMs => "circuit-breaker-cooldown-ms",
+            Self::Providers => "providers",
             Self::HookTimeoutMs => "hook-timeout-ms",
         }
     }
@@ -142,6 +258,15 @@ impl ConfigKey {
             Self::GithubApiBase => "DEKIDE_GITHUB_API_BASE",
             Self::HookLog => "DEKIDE_HOOK_LOG",
             Self::HookMode => "DEKIDE_HOOK_MODE",
+            Self::LlamaCppModel => "DEKIDE_LLAMA_CPP_MODEL",
+            Self::LlamaCppEndpoint => "DEKIDE_LLAMA_CPP_ENDPOINT",
+            Self::OpenAiCompatModel => "DEKIDE_OPENAI_COMPAT_MODEL",
+            Self::OpenAiCompatEndpoint => "DEKIDE_OPENAI_COMPAT_ENDPOINT",
+            Self::GeminiFlashLiteModel => "DEKIDE_GEMINI_FLASH_LITE_MODEL",
+            Self::GeminiFlashLiteEndpoint => "DEKIDE_GEMINI_FLASH_LITE_ENDPOINT",
+            Self::FallbackProviders => "DEKIDE_FALLBACK_PROVIDERS",
+            Self::CircuitBreakerCooldownMs => "DEKIDE_CIRCUIT_BREAKER_COOLDOWN_MS",
+            Self::Providers => "DEKIDE_PROVIDERS",
             Self::HookTimeoutMs => "DEKIDE_HOOK_TIMEOUT_MS",
         }
     }
@@ -170,6 +295,15 @@ impl ConfigKey {
             "github-api-base" => Ok(Self::GithubApiBase),
             "hook-log" => Ok(Self::HookLog),
             "hook-mode" => Ok(Self::HookMode),
+            "llama-cpp-model" => Ok(Self::LlamaCppModel),
+            "llama-cpp-endpoint" => Ok(Self::LlamaCppEndpoint),
+            "openai-compat-model" => Ok(Self::OpenAiCompatModel),
+            "openai-compat-endpoint" => Ok(Self::OpenAiCompatEndpoint),
+            "gemini-flash-lite-model" => Ok(Self::GeminiFlashLiteModel),
+            "gemini-flash-lite-endpoint" => Ok(Self::GeminiFlashLiteEndpoint),
+            "fallback-providers" => Ok(Self::FallbackProviders),
+            "circuit-breaker-cooldown-ms" => Ok(Self::CircuitBreakerCooldownMs),
+            "providers" => Ok(Self::Providers),
             "hook-timeout-ms" => Ok(Self::HookTimeoutMs),
             "key-dir" => Err(DecisionError::Invalid(
                 "key-dir is controlled by DEKIDE_KEY_DIR or dekide.env, not config.json. Run `dekide config path` to inspect it."
@@ -262,6 +396,50 @@ impl SavedConfig {
                 self.hook_mode = Some(v.clone());
                 Ok(v)
             }
+            ConfigKey::LlamaCppModel => {
+                let v = validate_non_empty("llama-cpp-model", raw_value)?;
+                self.llama_cpp_model = Some(v.clone());
+                Ok(v)
+            }
+            ConfigKey::LlamaCppEndpoint => {
+                let v = validate_http_url("llama-cpp-endpoint", raw_value)?;
+                self.llama_cpp_endpoint = Some(v.clone());
+                Ok(v)
+            }
+            ConfigKey::OpenAiCompatModel => {
+                let v = validate_non_empty("openai-compat-model", raw_value)?;
+                self.openai_compat_model = Some(v.clone());
+                Ok(v)
+            }
+            ConfigKey::OpenAiCompatEndpoint => {
+                let v = validate_http_url("openai-compat-endpoint", raw_value)?;
+                self.openai_compat_endpoint = Some(v.clone());
+                Ok(v)
+            }
+            ConfigKey::GeminiFlashLiteModel => {
+                let v = validate_non_empty("gemini-flash-lite-model", raw_value)?;
+                self.gemini_flash_lite_model = Some(v.clone());
+                Ok(v)
+            }
+            ConfigKey::GeminiFlashLiteEndpoint => {
+                let v = validate_http_url("gemini-flash-lite-endpoint", raw_value)?;
+                self.gemini_flash_lite_endpoint = Some(v.clone());
+                Ok(v)
+            }
+            ConfigKey::FallbackProviders => {
+                let v = parse_fallbacks(raw_value)?;
+                let display = v.join(",");
+                self.fallback_providers = Some(v);
+                Ok(display)
+            }
+            ConfigKey::CircuitBreakerCooldownMs => {
+                let v = parse_positive_u64("circuit-breaker-cooldown-ms", raw_value)?;
+                self.circuit_breaker_cooldown_ms = Some(v);
+                Ok(v.to_string())
+            }
+            ConfigKey::Providers => Err(DecisionError::Invalid(
+                "Use dekide provider add or remove".into(),
+            )),
             ConfigKey::HookTimeoutMs => {
                 let v = parse_positive_u64("hook-timeout-ms", raw_value)?;
                 self.hook_timeout_ms = Some(v);
@@ -284,12 +462,36 @@ impl SavedConfig {
             ConfigKey::GithubApiBase => self.github_api_base.take().is_some(),
             ConfigKey::HookLog => self.hook_log.take().is_some(),
             ConfigKey::HookMode => self.hook_mode.take().is_some(),
+            ConfigKey::LlamaCppModel => self.llama_cpp_model.take().is_some(),
+            ConfigKey::LlamaCppEndpoint => self.llama_cpp_endpoint.take().is_some(),
+            ConfigKey::OpenAiCompatModel => self.openai_compat_model.take().is_some(),
+            ConfigKey::OpenAiCompatEndpoint => self.openai_compat_endpoint.take().is_some(),
+            ConfigKey::GeminiFlashLiteModel => self.gemini_flash_lite_model.take().is_some(),
+            ConfigKey::GeminiFlashLiteEndpoint => self.gemini_flash_lite_endpoint.take().is_some(),
+            ConfigKey::FallbackProviders => self.fallback_providers.take().is_some(),
+            ConfigKey::CircuitBreakerCooldownMs => {
+                self.circuit_breaker_cooldown_ms.take().is_some()
+            }
+            ConfigKey::Providers => {
+                let had = !self.providers.is_empty();
+                self.providers.clear();
+                had
+            }
             ConfigKey::HookTimeoutMs => self.hook_timeout_ms.take().is_some(),
         }
     }
 }
 
 pub struct Config {
+    pub llama_cpp_model: Option<String>,
+    pub llama_cpp_endpoint: Option<String>,
+    pub openai_compat_model: Option<String>,
+    pub openai_compat_endpoint: Option<String>,
+    pub gemini_flash_lite_model: Option<String>,
+    pub gemini_flash_lite_endpoint: Option<String>,
+    pub fallback_providers: Vec<String>,
+    pub circuit_breaker_cooldown_ms: u64,
+    pub providers: BTreeMap<String, CustomProviderConfig>,
     pub provider: String,
     pub gemini_model: Option<String>,
     pub typesafe_model: Option<String>,
@@ -625,6 +827,77 @@ impl Config {
             mode
         };
 
+        let llama_cpp_model = resolve_str(
+            ConfigKey::LlamaCppModel,
+            saved.llama_cpp_model.as_deref(),
+            &mut sources,
+            &mut effective_env,
+        );
+        let llama_cpp_endpoint = resolve_str(
+            ConfigKey::LlamaCppEndpoint,
+            saved.llama_cpp_endpoint.as_deref(),
+            &mut sources,
+            &mut effective_env,
+        );
+        let openai_compat_model = resolve_str(
+            ConfigKey::OpenAiCompatModel,
+            saved.openai_compat_model.as_deref(),
+            &mut sources,
+            &mut effective_env,
+        );
+        let openai_compat_endpoint = resolve_str(
+            ConfigKey::OpenAiCompatEndpoint,
+            saved.openai_compat_endpoint.as_deref(),
+            &mut sources,
+            &mut effective_env,
+        );
+        let gemini_flash_lite_model = resolve_str(
+            ConfigKey::GeminiFlashLiteModel,
+            saved.gemini_flash_lite_model.as_deref(),
+            &mut sources,
+            &mut effective_env,
+        );
+        let gemini_flash_lite_endpoint = resolve_str(
+            ConfigKey::GeminiFlashLiteEndpoint,
+            saved.gemini_flash_lite_endpoint.as_deref(),
+            &mut sources,
+            &mut effective_env,
+        );
+        let fallback_providers = parse_fallbacks(
+            &resolve_str(
+                ConfigKey::FallbackProviders,
+                saved.fallback_providers.map(|l| l.join(",")).as_deref(),
+                &mut sources,
+                &mut effective_env,
+            )
+            .unwrap_or_default(),
+        )?;
+        let circuit_breaker_cooldown_ms = resolve_u64(
+            ConfigKey::CircuitBreakerCooldownMs,
+            saved.circuit_breaker_cooldown_ms,
+            30_000,
+            &mut sources,
+            &mut effective_env,
+        );
+        for endpoint in [
+            &llama_cpp_endpoint,
+            &gemini_endpoint,
+            &typesafe_endpoint,
+            &gemini_flash_lite_endpoint,
+            &openai_compat_endpoint,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            validate_http_url("provider endpoint", endpoint)?;
+        }
+        let providers = saved.providers;
+        for (name, def) in &providers {
+            def.validate(name)?;
+        }
+        if !providers.is_empty() {
+            sources.insert("providers".into(), config_source.clone());
+        }
         let hook_timeout_ms = resolve_u64(
             ConfigKey::HookTimeoutMs,
             saved.hook_timeout_ms,
@@ -646,6 +919,15 @@ impl Config {
             github_api_base,
             hook_log,
             hook_mode,
+            llama_cpp_model,
+            llama_cpp_endpoint,
+            openai_compat_model,
+            openai_compat_endpoint,
+            gemini_flash_lite_model,
+            gemini_flash_lite_endpoint,
+            fallback_providers,
+            circuit_breaker_cooldown_ms,
+            providers,
             hook_timeout_ms,
             key_dir,
             config_path,
@@ -663,11 +945,9 @@ impl Config {
     /// Return the process environment variable name currently supplying a key for `provider`, if any.
     pub fn shadowing_env_var(&self, provider: &dyn DecisionProvider) -> Option<String> {
         provider
-            .env_vars()
-            .iter()
-            .copied()
-            .find(|name| self.env.get(*name).is_some_and(|v| !v.trim().is_empty()))
-            .map(str::to_owned)
+            .env_var_names()
+            .into_iter()
+            .find(|name| self.env.get(name).is_some_and(|v| !v.trim().is_empty()))
     }
 
     /// Effective value string for one setting key (empty/None for unset optional overrides).
@@ -687,6 +967,20 @@ impl Config {
             ConfigKey::GithubApiBase => self.github_api_base.clone(),
             ConfigKey::HookLog => self.hook_log.clone(),
             ConfigKey::HookMode => Some(self.hook_mode.clone()),
+            ConfigKey::LlamaCppModel => self.llama_cpp_model.clone(),
+            ConfigKey::LlamaCppEndpoint => self.llama_cpp_endpoint.clone(),
+            ConfigKey::OpenAiCompatModel => self.openai_compat_model.clone(),
+            ConfigKey::OpenAiCompatEndpoint => self.openai_compat_endpoint.clone(),
+            ConfigKey::GeminiFlashLiteModel => self.gemini_flash_lite_model.clone(),
+            ConfigKey::GeminiFlashLiteEndpoint => self.gemini_flash_lite_endpoint.clone(),
+            ConfigKey::FallbackProviders => {
+                (!self.fallback_providers.is_empty()).then(|| self.fallback_providers.join(","))
+            }
+            ConfigKey::CircuitBreakerCooldownMs => {
+                Some(self.circuit_breaker_cooldown_ms.to_string())
+            }
+            ConfigKey::Providers => (!self.providers.is_empty())
+                .then(|| self.providers.keys().cloned().collect::<Vec<_>>().join(",")),
             ConfigKey::HookTimeoutMs => Some(self.hook_timeout_ms.to_string()),
         }
     }
@@ -710,8 +1004,8 @@ impl Config {
         if let Some(v) = explicit.map(str::trim).filter(|v| !v.is_empty()) {
             return Ok(Some(key(v, "option".into())));
         }
-        for &name in provider.env_vars() {
-            if let Some(v) = self.env.get(name).filter(|v| !v.trim().is_empty()) {
+        for name in provider.env_var_names() {
+            if let Some(v) = self.env.get(&name).filter(|v| !v.trim().is_empty()) {
                 return Ok(Some(key(v, format!("env:{name}"))));
             }
         }
@@ -759,9 +1053,17 @@ pub fn load_user_config(key_dir: &Path) -> Result<SavedConfig, DecisionError> {
 
 /// Write `<key_dir>/config.json` atomically (temp file in same directory + rename).
 pub fn save_user_config(key_dir: &Path, cfg: &SavedConfig) -> Result<PathBuf, DecisionError> {
+    for (name, provider) in &cfg.providers {
+        provider.validate(name)?;
+    }
     ensure_key_dir(key_dir)?;
     let mut json = serde_json::to_string_pretty(cfg)
         .map_err(|e| DecisionError::Invalid(format!("Could not serialize config: {e}")))?;
+    if scrub_secrets(&json, &[]) != json {
+        return Err(DecisionError::Invalid(
+            "Do not save API keys in config.json".into(),
+        ));
+    }
     json.push('\n');
     write_file_atomic(key_dir, "config.json", json.as_bytes(), false)
 }
@@ -910,6 +1212,11 @@ pub fn parse_hook_mode_setting(raw: &str) -> Result<String, DecisionError> {
 
 pub fn validate_http_url(key: &str, raw: &str) -> Result<String, DecisionError> {
     let trimmed = raw.trim();
+    if trimmed.contains(['?', '#', '@']) || scrub_secrets(trimmed, &[]) != trimmed {
+        return Err(DecisionError::Invalid(
+            "Use an endpoint without credentials, query or fragment".into(),
+        ));
+    }
     let rest = trimmed
         .strip_prefix("https://")
         .or_else(|| trimmed.strip_prefix("http://"))
